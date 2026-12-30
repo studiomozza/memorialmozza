@@ -1,0 +1,2699 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Memorial Mozza — Studio Mozza PsicoArquitetura</title>
+  <!-- Meta tags PWA -->
+  <meta name="theme-color" content="#C84B28" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Memorial Mozza" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <!-- Bibliotecas CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Montserrat:wght@200;300;400;500;600;700&family=Playfair+Display:ital,wght@0,400;0,600;1,400&family=Cormorant+Garamond:wght@300;400;600&display=swap" rel="stylesheet" />
+  <!-- Módulo Firebase Firestore com docRef de 6 segmentos e fila offline -->
+  <script type="module">
+    import { initializeApp, getApps, getApp } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js';
+    import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged, setPersistence, browserLocalPersistence } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js';
+    import { getFirestore, doc, getDoc, setDoc, onSnapshot } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js';
+
+    const PENDING_KEY = 'mm_cloud_pending_payload';
+
+    window.__MM_CLOUD__ = {
+      async connect(config, customToken, onState, onStatus, onError) {
+        try {
+          if (!config?.apiKey || !config?.projectId) {
+            throw new Error('Configuração inválida: apiKey e projectId são obrigatórios.');
+          }
+          if (onStatus) onStatus('connecting', 'Conectando ao Firebase...');
+
+          const appName = 'mozza_cloud_app';
+          const app = getApps().some((a) => a.name === appName) ? getApp(appName) : initializeApp(config, appName);
+          const auth = getAuth(app);
+          const db = getFirestore(app);
+          const appId = (typeof __app_id !== 'undefined' && __app_id) ? __app_id : 'memorial-mozza-studio';
+
+          try { await setPersistence(auth, browserLocalPersistence); } catch {}
+
+          if (!auth.currentUser) {
+            if (customToken) {
+              await signInWithCustomToken(auth, customToken);
+            } else {
+              await signInAnonymously(auth);
+            }
+          }
+
+          await new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => reject(new Error('Tempo limite excedido na autenticação.')), 12000);
+            const unsub = onAuthStateChanged(auth, (u) => {
+              if (u) { clearTimeout(timeout); unsub(); resolve(u); }
+            });
+          });
+
+          // Caminho com 6 segmentos (par) exigido pelo Firestore
+          const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'state', 'workspace_state');
+          if (onStatus) onStatus('syncing', 'Carregando dados da nuvem...');
+
+          const initialSnap = await getDoc(docRef);
+          if (initialSnap.exists()) {
+            onState(initialSnap.data());
+          }
+
+          const pendingRaw = localStorage.getItem(PENDING_KEY);
+          if (pendingRaw) {
+            try {
+              const pendingPayload = JSON.parse(pendingRaw);
+              await setDoc(docRef, { ...pendingPayload, updatedAt: Date.now() }, { merge: true });
+              localStorage.removeItem(PENDING_KEY);
+            } catch {}
+          }
+
+          const unsubSnap = onSnapshot(
+            docRef,
+            (snap) => {
+              if (snap.exists() && !snap.metadata.hasPendingWrites) {
+                onState(snap.data());
+              }
+              if (onStatus) onStatus('synced', 'Conectado e sincronizado.');
+            },
+            (err) => {
+              if (onStatus) onStatus('error', err?.message || 'Erro de permissão ou comunicação.');
+              if (onError) onError(err);
+            }
+          );
+
+          if (onStatus) onStatus('synced', 'Conectado e sincronizado.');
+
+          return {
+            async save(payload) {
+              if (!navigator.onLine || !auth.currentUser) {
+                localStorage.setItem(PENDING_KEY, JSON.stringify(payload));
+                if (onStatus) onStatus('local', 'Sem internet — alteração salva localmente para sincronizar depois.');
+                return;
+              }
+              try {
+                if (onStatus) onStatus('syncing', 'Enviando alterações...');
+                await setDoc(docRef, { ...payload, updatedAt: Date.now() }, { merge: true });
+                localStorage.removeItem(PENDING_KEY);
+                if (onStatus) onStatus('synced', 'Conectado e sincronizado.');
+              } catch (err) {
+                localStorage.setItem(PENDING_KEY, JSON.stringify(payload));
+                if (onStatus) onStatus('error', 'Falha ao enviar para a nuvem: ' + (err?.message || 'erro desconhecido'));
+                if (onError) onError(err);
+              }
+            },
+            disconnect() {
+              try { unsubSnap(); } catch {}
+            },
+          };
+        } catch (err) {
+          if (onStatus) onStatus('error', err?.message || 'Erro de conexão com o Firebase.');
+          if (onError) onError(err);
+          return null;
+        }
+      },
+    };
+  </script>
+  <style>
+    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; background: #FAF9F7; color: #2D2926; margin: 0; }
+    .font-brand { font-family: 'Montserrat', sans-serif; }
+    @media print {
+      @page { size: A4 portrait; margin: 0; }
+      aside, header, .no-print { display: none !important; }
+      main { margin: 0 !important; padding: 0 !important; width: 100% !important; max-width: 100% !important; }
+      body { background: #fff !important; margin: 0 !important; }
+      .print-page {
+        width: 210mm !important;
+        min-height: 297mm !important;
+        max-width: none !important;
+        border: none !important;
+        box-shadow: none !important;
+        margin: 0 !important;
+        page-break-after: always;
+        break-after: page;
+        box-sizing: border-box !important;
+      }
+      .print-page:last-child { page-break-after: auto; break-after: auto; }
+    }
+    .a4-page {
+      width: 210mm;
+      min-height: 297mm;
+      box-sizing: border-box;
+      margin: 0 auto;
+    }
+    .pdf-exporting {
+      width: 210mm !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      gap: 0 !important;
+    }
+    .pdf-exporting > * + * {
+      margin-top: 0 !important;
+    }
+    .pdf-exporting .a4-page {
+      width: 210mm !important;
+      height: 296mm !important;
+      min-height: 296mm !important;
+      max-height: 296mm !important;
+      margin: 0 !important;
+      border: none !important;
+      box-shadow: none !important;
+      overflow: hidden !important;
+      page-break-after: auto !important;
+      break-after: auto !important;
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef } = React;
+
+    const uid = (p) => `${p}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const loadLS = (k, fb) => {
+      try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : fb; } catch { return fb; }
+    };
+    const formatBRL = (v) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(v) || 0);
+    const formatDate = (d) => {
+      if (!d) return '—';
+      const [y, m, day] = d.split('-');
+      return y && m && day ? `${day}/${m}/${y}` : d;
+    };
+    const badge = (s) => {
+      const t = (s || '').toLowerCase();
+      if (t.includes('aprovado') || (t.includes('recebida') && !t.includes('parcial')) || t.includes('entregue') || t.includes('instalado'))
+        return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+      if (t.includes('comprado') || t.includes('negociada') || t.includes('especificado'))
+        return 'bg-[#FBF2EF] text-[#C84B28] border-[#F0D5CC]';
+      if (t.includes('aguardando') || t.includes('cotação') || t.includes('parcial'))
+        return 'bg-amber-50 text-amber-700 border-amber-200';
+      if (t.includes('atrasada') || t.includes('cancelad'))
+        return 'bg-rose-50 text-rose-700 border-rose-200';
+      return 'bg-[#F5F2EE] text-[#6E655E] border-[#E8E3DC]';
+    };
+
+    const computeRtStatus = (r) => {
+      if (r.status === 'Cancelada') return 'Cancelada';
+      const rec = (r.receipts || []).reduce((s, rc) => s + (Number(rc.amount) || 0), 0);
+      const exp = Number(r.expectedValue) || 0;
+      if (exp > 0 && rec >= exp) return 'Recebida';
+      const overdue = r.expectedDate && new Date(r.expectedDate + 'T23:59:59') < new Date() && rec < exp;
+      if (overdue) return 'Atrasada';
+      if (rec > 0) return 'Parcialmente recebida';
+      return 'Aguardando recebimento';
+    };
+
+    const StudioMozzaLogo = ({ size = 44, showText = true, horizontal = false, color = '#C84B28', customLogo = null }) => {
+      if (customLogo) {
+        return (
+          <img
+            src={customLogo}
+            alt="Studio Mozza"
+            style={{ maxHeight: horizontal ? size : size * 1.35, maxWidth: horizontal ? size * 4 : size * 3, objectFit: 'contain' }}
+          />
+        );
+      }
+      return (
+        <div className={`flex ${horizontal ? 'flex-row items-center gap-2.5' : 'flex-col items-center gap-1'}`}>
+          <svg width={size} height={size} viewBox="0 0 120 120" fill="none">
+            <path d="M84 18C75 11.5 64 9 52 10.5C26 13.8 8 36.8 10.5 63.5C13 90.2 35.5 110 62.5 109C89.5 108 110.5 85.5 109.5 58.5C109 42 100 28 87.5 20.5" stroke={color} strokeWidth="3.5" strokeLinecap="round" />
+            <path d="M64 87C50 93 33 84 30 68C27 52 36 39 46 43C54 46 54 60 63 59C72 58 72 34 83 32C94 30 100 48 93 66C87 81 74 88 64 87Z" stroke={color} strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M64 86C61 78 58 70 59 63C63 66 66 74 64 86Z" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M64 86C68 78 73 69 75 60C69 63 65 73 64 86Z" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          {showText && (
+            <div className={`${horizontal ? 'text-left' : 'text-center'} leading-none`}>
+              <div className="font-brand tracking-[0.06em] font-light" style={{ color, fontSize: horizontal ? size * 0.42 : size * 0.34 }}>Studio Mozza</div>
+              <div className="font-brand tracking-[0.18em] font-light mt-1 opacity-90" style={{ color, fontSize: horizontal ? size * 0.19 : size * 0.16 }}>PsicoArquitetura</div>
+            </div>
+          )}
+        </div>
+      );
+    };
+
+    const INIT_SETTINGS = {
+      brandLogo: null,
+      users: [
+        { id: 'usr_daiane', name: 'Daiane Dafne', initials: 'DD', email: 'daiane@studiomozza.com.br', role: 'Sócia / Administradora' },
+        { id: 'usr_amanda', name: 'Amanda', initials: 'AM', email: 'amanda@studiomozza.com.br', role: 'Sócia / Administradora' },
+      ],
+      areas: [{ id: 'arq', name: 'Arquitetura' }, { id: 'int', name: 'Interiores' }],
+      categories: [
+        { id: 'c_pisos', areaId: 'arq', name: 'Pisos', subcategories: ['Porcelanato', 'Vinílico', 'Madeira', 'Pedra natural', 'Outros'] },
+        { id: 'c_metais', areaId: 'arq', name: 'Metais sanitários', subcategories: ['Torneiras', 'Monocomandos', 'Chuveiros', 'Outros'] },
+        { id: 'c_sofas', areaId: 'int', name: 'Sofás', subcategories: ['Sofás orgânicos', 'Modulares', 'Sob medida', 'Outros'] },
+        { id: 'c_ilum_dec', areaId: 'int', name: 'Iluminação decorativa', subcategories: ['Pendentes', 'Arandelas', 'Abajures', 'Outros'] },
+        { id: 'c_marcenaria', areaId: 'int', name: 'Marcenaria sob medida', subcategories: ['Cozinhas', 'Closets', 'Painéis', 'Outros'] },
+      ],
+      environments: ['Sala de estar', 'Sala de jantar', 'Cozinha', 'Suíte master', 'Lavabo', 'Banheiro social', 'Área gourmet', 'Hall', 'Escritório', 'Varanda', 'Fachada', 'Outros'],
+      tags: ['Sob medida', 'Itens soltos', 'Técnicos', 'Decorativos'],
+      specStatuses: ['Em desenvolvimento', 'Especificado', 'Aguardando aprovação', 'Aprovado', 'Substituído'],
+      purchaseStatuses: ['Pendente', 'Em cotação', 'Comprado', 'Entregue', 'Instalado', 'Cancelado'],
+      units: ['Unidade', 'Metro', 'Metro quadrado (m²)', 'Metro linear (m)', 'Conjunto', 'Caixa', 'Par', 'Jogo'],
+    };
+
+    const INIT_SUPPLIERS = [
+      { id: 'sup_1', name: 'Portobello Shop', contact: 'Mariana Souza', phone: '(11) 98412-3300', email: 'contato@portobelloshop.com.br' },
+      { id: 'sup_2', name: 'Líder Interiores', contact: 'Carlos Eduardo', phone: '(11) 97221-8840', email: 'projetos@liderinteriores.com.br' },
+      { id: 'sup_3', name: 'Deca / Dexco', contact: 'Fernanda Lima', phone: '(11) 99100-4422', email: 'especificacao@deca.com.br' },
+      { id: 'sup_4', name: 'Studio Iluminação', contact: 'Ricardo Alves', phone: '(11) 98845-1209', email: 'ricardo@studioilum.com.br' },
+    ];
+
+    const INIT_LIBRARY = [
+      { id: 'lib_1', name: 'Sofá Orgânico Linho Areia 2,80m', areaId: 'int', categoryId: 'c_sofas', subcategory: 'Sofás orgânicos', tags: ['Itens soltos', 'Decorativos'], brand: 'Líder Interiores', dimensions: '280 x 105 x 78 cm', material: 'Linho puro', color: 'Areia', supplierId: 'sup_2', unit: 'Unidade', unitPrice: 14800, description: 'Sofá de desenho orgânico e curvatura suave.', imageUrl: 'https://images.unsplash.com/photo-1555041469-a586c61ea9bc?auto=format&fit=crop&w=600&q=80', favorite: true },
+      { id: 'lib_2', name: 'Porcelanato Travertino Navona Matte 120x120', areaId: 'arq', categoryId: 'c_pisos', subcategory: 'Porcelanato', tags: ['Técnicos'], brand: 'Portobello', dimensions: '120 x 120 cm', material: 'Porcelanato retificado', color: 'Bege travertino', supplierId: 'sup_1', unit: 'Metro quadrado (m²)', unitPrice: 245, description: 'Textura suave que remete ao travertino romano.', imageUrl: 'https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?auto=format&fit=crop&w=600&q=80', favorite: true },
+      { id: 'lib_3', name: 'Torneira Monocomando Bica Alta Corten', areaId: 'arq', categoryId: 'c_metais', subcategory: 'Monocomandos', tags: ['Técnicos'], brand: 'Deca', dimensions: 'Alt. 28 x Prof. 16 cm', material: 'Liga de cobre PVD', color: 'Corten', supplierId: 'sup_3', unit: 'Unidade', unitPrice: 1890, description: 'Acabamento corten fosco.', imageUrl: 'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=600&q=80', favorite: false },
+      { id: 'lib_4', name: 'Pendente Alabastro Escultural 60cm', areaId: 'int', categoryId: 'c_ilum_dec', subcategory: 'Pendentes', tags: ['Decorativos'], brand: 'Studio Iluminação', dimensions: 'Ø 60 x 22 cm', material: 'Pedra alabastro e latão', color: 'Branco alabastro', supplierId: 'sup_4', unit: 'Unidade', unitPrice: 4650, description: 'Luz acolhedora 2700K.', imageUrl: 'https://images.unsplash.com/photo-1513506003901-1e6a229e2d15?auto=format&fit=crop&w=600&q=80', favorite: true },
+    ];
+
+    const INIT_CLIENTS = [
+      { id: 'cli_1', name: 'Helena & Roberto Martins', phone: '(11) 98111-2233', email: 'helena.martins@email.com' },
+      { id: 'cli_2', name: 'Camila Vasconcelos', phone: '(11) 99222-4455', email: 'camila.v@email.com' },
+    ];
+
+    const INIT_PROJECTS = [
+      { id: 'proj_1', clientId: 'cli_1', name: 'Residência Terra Nova', type: 'Arquitetura e Interiores', address: 'Jarinu - SP', environments: ['Sala de estar', 'Cozinha', 'Suíte master', 'Lavabo'], status: 'Ativo' },
+      { id: 'proj_2', clientId: 'cli_2', name: 'Clínica Ser & Estar', type: 'Interiores Comercial', address: 'Jundiaí - SP', environments: ['Hall', 'Sala de estar', 'Escritório', 'Lavabo'], status: 'Ativo' },
+    ];
+
+    const INIT_ITEMS = [
+      { id: 'pi_1', projectId: 'proj_1', libraryProductId: 'lib_1', name: 'Sofá Orgânico Linho Areia 2,80m', environment: 'Sala de estar', areaId: 'int', categoryId: 'c_sofas', subcategory: 'Sofás orgânicos', brand: 'Líder Interiores', dimensions: '280 x 105 x 78 cm', material: 'Linho puro', color: 'Areia', description: 'Sofá de desenho orgânico.', quantity: 1, unit: 'Unidade', quotedPrice: 14200, specStatus: 'Aprovado', purchaseStatus: 'Comprado', supplierId: 'sup_2', imageUrl: 'https://images.unsplash.com/photo-1555041469-a586c61ea9bc?auto=format&fit=crop&w=600&q=80' },
+      { id: 'pi_2', projectId: 'proj_1', libraryProductId: 'lib_2', name: 'Porcelanato Travertino Navona Matte 120x120', environment: 'Sala de estar', areaId: 'arq', categoryId: 'c_pisos', subcategory: 'Porcelanato', brand: 'Portobello', dimensions: '120 x 120 cm', material: 'Porcelanato retificado', color: 'Bege travertino', description: 'Considerado 10% de perda.', quantity: 85, unit: 'Metro quadrado (m²)', quotedPrice: 232, specStatus: 'Aguardando aprovação', purchaseStatus: 'Em cotação', supplierId: 'sup_1', imageUrl: 'https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?auto=format&fit=crop&w=600&q=80' },
+      { id: 'pi_3', projectId: 'proj_1', libraryProductId: 'lib_3', name: 'Torneira Monocomando Bica Alta Corten', environment: 'Lavabo', areaId: 'arq', categoryId: 'c_metais', subcategory: 'Monocomandos', brand: 'Deca', dimensions: 'Alt. 28 x Prof. 16 cm', material: 'Liga de cobre PVD', color: 'Corten', description: '', quantity: 1, unit: 'Unidade', quotedPrice: 1790, specStatus: 'Aprovado', purchaseStatus: 'Entregue', supplierId: 'sup_3', imageUrl: 'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=600&q=80' },
+    ];
+
+    const INIT_RT = [
+      { id: 'rt_1', projectId: 'proj_1', supplierId: 'sup_2', itemName: 'Sofá Orgânico Linho Areia 2,80m', mode: 'percent', baseValue: 14200, percent: 10, fixedValue: 0, expectedValue: 1420, expectedDate: '2026-12-30', status: 'Parcialmente recebida', receipts: [{ id: 'rec_1', amount: 710, date: '2026-12-10', method: 'PIX', notes: '1ª parcela' }] },
+      { id: 'rt_2', projectId: 'proj_1', supplierId: 'sup_1', itemName: 'Porcelanato Travertino Navona Matte', mode: 'fixed', baseValue: 19720, percent: 0, fixedValue: 1200, expectedValue: 1200, expectedDate: '2026-11-15', status: 'Atrasada', receipts: [] },
+    ];
+
+    function App() {
+      const [activeTab, setActiveTab] = useState('dashboard');
+      const [projectSubTab, setProjectSubTab] = useState('all');
+      const [settingsSubTab, setSettingsSubTab] = useState('identity');
+      const [activeUserId, setActiveUserId] = useState('usr_daiane');
+      const [cloudConfig, setCloudConfig] = useState(() => loadLS('mm_cloud_config', {
+        apiKey: '',
+        authDomain: '',
+        projectId: '',
+        storageBucket: '',
+        messagingSenderId: '',
+        appId: '',
+      }));
+      const [cloudDraft, setCloudDraft] = useState(() => JSON.stringify(loadLS('mm_cloud_config', {}), null, 2));
+      const [cloudStatus, setCloudStatus] = useState('local');
+      const [cloudMessage, setCloudMessage] = useState('Sem conexão com Firebase.');
+      const cloudClientRef = useRef(null);
+      const skipNextCloudPushRef = useRef(false);
+      const [envSearch, setEnvSearch] = useState('');
+      const [inlineNewEnv, setInlineNewEnv] = useState(null);
+      const [inlineSubcat, setInlineSubcat] = useState({ catId: null, value: '' });
+      const [settings, setSettings] = useState(() => loadLS('mm_settings', INIT_SETTINGS));
+      const [clients, setClients] = useState(() => loadLS('mm_clients', INIT_CLIENTS));
+      const [projects, setProjects] = useState(() => loadLS('mm_projects', INIT_PROJECTS));
+      const [suppliers, setSuppliers] = useState(() => loadLS('mm_suppliers', INIT_SUPPLIERS));
+      const [library, setLibrary] = useState(() => loadLS('mm_library', INIT_LIBRARY));
+      const [projectItems, setProjectItems] = useState(() => loadLS('mm_items', INIT_ITEMS));
+      const [rtRecords, setRtRecords] = useState(() => loadLS('mm_rt', INIT_RT));
+      const [coverTemplates, setCoverTemplates] = useState(() => loadLS('mm_templates', {
+        coverTitle: 'MEMORIAL DE COMPRAS',
+        arqTitle: 'PROJETO ARQUITETÔNICO',
+        intTitle: 'PROJETO DE INTERIORES',
+        backMessage: 'Espaços que acolhem a sua história.',
+        bgColor: '#FAF9F7',
+        accentColor: '#C84B28',
+        canvasElements: {
+          cover: [
+            { id: 'el_logo', type: 'logo', x: 50, y: 24, size: 72, color: '#C84B28', opacity: 1 },
+            { id: 'el_line', type: 'rect', x: 50, y: 43, w: 22, h: 0.4, color: '#C84B28', radius: 0, opacity: 0.6 },
+            { id: 'el_title', type: 'text', x: 50, y: 50, text: 'MEMORIAL DE COMPRAS', fontFamily: 'Montserrat', fontSize: 28, fontWeight: '300', fontStyle: 'normal', align: 'center', letterSpacing: 2, color: '#2D2926', opacity: 1 },
+            { id: 'el_proj', type: 'text', x: 50, y: 58, text: '{projeto}', fontFamily: 'Montserrat', fontSize: 18, fontWeight: '400', fontStyle: 'normal', align: 'center', letterSpacing: 1, color: '#C84B28', opacity: 1 },
+            { id: 'el_cli', type: 'text', x: 50, y: 65, text: 'Cliente: {cliente}', fontFamily: 'Inter', fontSize: 12, fontWeight: '400', fontStyle: 'normal', align: 'center', letterSpacing: 0, color: '#6E655E', opacity: 1 },
+            { id: 'el_date', type: 'text', x: 50, y: 88, text: 'Emitido em {data}', fontFamily: 'Inter', fontSize: 10, fontWeight: '400', fontStyle: 'normal', align: 'center', letterSpacing: 0, color: '#6E655E', opacity: 0.8 },
+          ],
+          arq: [
+            { id: 'arq_sub', type: 'text', x: 50, y: 44, text: 'MODALIDADE DO MEMORIAL', fontFamily: 'Inter', fontSize: 10, fontWeight: '500', fontStyle: 'normal', align: 'center', letterSpacing: 4, color: '#6E655E', opacity: 1 },
+            { id: 'arq_title', type: 'text', x: 50, y: 52, text: 'PROJETO ARQUITETÔNICO', fontFamily: 'Montserrat', fontSize: 26, fontWeight: '300', fontStyle: 'normal', align: 'center', letterSpacing: 2, color: '#C84B28', opacity: 1 },
+          ],
+          int: [
+            { id: 'int_sub', type: 'text', x: 50, y: 44, text: 'MODALIDADE DO MEMORIAL', fontFamily: 'Inter', fontSize: 10, fontWeight: '500', fontStyle: 'normal', align: 'center', letterSpacing: 4, color: '#6E655E', opacity: 1 },
+            { id: 'int_title', type: 'text', x: 50, y: 52, text: 'PROJETO DE INTERIORES', fontFamily: 'Montserrat', fontSize: 26, fontWeight: '300', fontStyle: 'normal', align: 'center', letterSpacing: 2, color: '#C84B28', opacity: 1 },
+          ],
+          back: [
+            { id: 'bc_logo', type: 'logo', x: 50, y: 44, size: 60, color: '#C84B28', opacity: 1 },
+            { id: 'bc_msg', type: 'text', x: 50, y: 60, text: 'Espaços que acolhem a sua história.', fontFamily: 'Playfair Display', fontSize: 16, fontWeight: '400', fontStyle: 'italic', align: 'center', letterSpacing: 0, color: '#6E655E', opacity: 1 },
+          ],
+        },
+      }));
+      const [tplPage, setTplPage] = useState('cover');
+      const [selectedElId, setSelectedElId] = useState(null);
+      const [draggingEl, setDraggingEl] = useState(null);
+      const canvasRef = useRef(null);
+      const [selectedProjectId, setSelectedProjectId] = useState(() => loadLS('mm_projects', INIT_PROJECTS)[0]?.id || 'proj_1');
+      const [auditLog, setAuditLog] = useState(() => loadLS('mm_audit', []));
+      const [pdfFields, setPdfFields] = useState(() => loadLS('mm_pdf_fields', {
+        image: true,
+        name: true,
+        brandModel: true,
+        dimensions: true,
+        description: true,
+        supplier: true,
+        quantity: true,
+        price: true,
+        rt: false,
+      }));
+      const [toast, setToast] = useState(null);
+      const toastTimerRef = useRef(null);
+      const notify = (msg) => {
+        setToast(msg);
+        if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = setTimeout(() => setToast(null), 3200);
+      };
+      const [libSearch, setLibSearch] = useState('');
+      const [libArea, setLibArea] = useState('all');
+      const [libCat, setLibCat] = useState('all');
+      const [libTag, setLibTag] = useState('all');
+      const [productModal, setProductModal] = useState(null);
+      const [categoryModal, setCategoryModal] = useState(null);
+      const [addToProjProd, setAddToProjProd] = useState(null);
+      const [editItemModal, setEditItemModal] = useState(null);
+      const [receiptModal, setReceiptModal] = useState(null);
+      const [rtModal, setRtModal] = useState(null);
+      const [projectModal, setProjectModal] = useState(null);
+      const [clientModal, setClientModal] = useState(null);
+      const [supplierModal, setSupplierModal] = useState(null);
+
+      useEffect(() => { localStorage.setItem('mm_settings', JSON.stringify(settings)); }, [settings]);
+      useEffect(() => { localStorage.setItem('mm_clients', JSON.stringify(clients)); }, [clients]);
+      useEffect(() => { localStorage.setItem('mm_projects', JSON.stringify(projects)); }, [projects]);
+      useEffect(() => { localStorage.setItem('mm_suppliers', JSON.stringify(suppliers)); }, [suppliers]);
+      useEffect(() => { localStorage.setItem('mm_library', JSON.stringify(library)); }, [library]);
+      useEffect(() => { localStorage.setItem('mm_items', JSON.stringify(projectItems)); }, [projectItems]);
+      useEffect(() => { localStorage.setItem('mm_rt', JSON.stringify(rtRecords)); }, [rtRecords]);
+      useEffect(() => { localStorage.setItem('mm_templates', JSON.stringify(coverTemplates)); }, [coverTemplates]);
+      useEffect(() => { localStorage.setItem('mm_audit', JSON.stringify(auditLog)); }, [auditLog]);
+      useEffect(() => { localStorage.setItem('mm_pdf_fields', JSON.stringify(pdfFields)); }, [pdfFields]);
+
+      useEffect(() => {
+        let cancelled = false;
+        const envCfg = (typeof __firebase_config !== 'undefined' && __firebase_config)
+          ? (typeof __firebase_config === 'string' ? JSON.parse(__firebase_config) : __firebase_config)
+          : null;
+        const hasManualCfg = Boolean(cloudConfig?.apiKey && cloudConfig?.projectId);
+        const activeCfg = envCfg || (hasManualCfg ? cloudConfig : null);
+
+        if (!activeCfg || !window.__MM_CLOUD__) {
+          setCloudStatus('local');
+          setCloudMessage('Modo Local: sem conexão com Firebase.');
+          return;
+        }
+
+        setCloudStatus('connecting');
+        const token = (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) ? __initial_auth_token : null;
+
+        window.__MM_CLOUD__.connect(
+          activeCfg,
+          token,
+          (remote) => {
+            if (cancelled || !remote) return;
+            skipNextCloudPushRef.current = true;
+            if (remote.settings) setSettings(remote.settings);
+            if (Array.isArray(remote.clients)) setClients(remote.clients);
+            if (Array.isArray(remote.projects)) setProjects(remote.projects);
+            if (Array.isArray(remote.suppliers)) setSuppliers(remote.suppliers);
+            if (Array.isArray(remote.library)) setLibrary(remote.library);
+            if (Array.isArray(remote.projectItems)) setProjectItems(remote.projectItems);
+            if (Array.isArray(remote.rtRecords)) setRtRecords(remote.rtRecords);
+            if (remote.coverTemplates) setCoverTemplates(remote.coverTemplates);
+            if (Array.isArray(remote.auditLog)) setAuditLog(remote.auditLog);
+            if (remote.pdfFields) setPdfFields(remote.pdfFields);
+          },
+          (st, msg) => {
+            if (!cancelled) {
+              setCloudStatus(st);
+              if (msg) setCloudMessage(msg);
+            }
+          },
+          () => {
+            if (!cancelled) setCloudStatus('error');
+          }
+        ).then((client) => {
+          if (cancelled) {
+            client?.disconnect?.();
+            return;
+          }
+          cloudClientRef.current = client;
+        });
+
+        return () => {
+          cancelled = true;
+          cloudClientRef.current?.disconnect?.();
+          cloudClientRef.current = null;
+        };
+      }, [cloudConfig]);
+
+      useEffect(() => {
+        if (!cloudClientRef.current || cloudStatus !== 'synced') return;
+        if (skipNextCloudPushRef.current) {
+          skipNextCloudPushRef.current = false;
+          return;
+        }
+        const timer = setTimeout(() => {
+          cloudClientRef.current?.save?.({
+            settings,
+            clients,
+            projects,
+            suppliers,
+            library,
+            projectItems,
+            rtRecords,
+            coverTemplates,
+            auditLog,
+            pdfFields,
+          }).catch(() => setCloudStatus('error'));
+        }, 500);
+        return () => clearTimeout(timer);
+      }, [settings, clients, projects, suppliers, library, projectItems, rtRecords, coverTemplates, auditLog, pdfFields, cloudStatus]);
+
+      const activeUser = settings.users.find((u) => u.id === activeUserId) || settings.users[0];
+      const activeUserName = activeUser?.name || 'Daiane Dafne';
+      const logAction = (action, target) => setAuditLog((prev) => [{ id: uid('aud'), action, target, user: activeUserName, at: new Date().toLocaleString('pt-BR') }, ...prev.slice(0, 99)]);
+
+      const liveProjects = projects.filter((p) => !p.deleted);
+      const liveClients = clients.filter((c) => !c.deleted);
+      const liveSuppliers = suppliers.filter((s) => !s.deleted);
+      const liveLibrary = library.filter((p) => !p.deleted);
+      const liveItems = projectItems.filter((i) => !i.deleted);
+      const liveRt = rtRecords.filter((r) => !r.deleted).map((r) => ({ ...r, status: computeRtStatus(r) }));
+
+      const currentProject = liveProjects.find((p) => p.id === selectedProjectId) || liveProjects[0] || null;
+      const currentItems = liveItems.filter((i) => i.projectId === currentProject?.id);
+      const currentRt = liveRt.filter((r) => r.projectId === currentProject?.id);
+
+      const metrics = useMemo(() => {
+        const totalEst = liveItems.reduce((s, i) => s + (Number(i.quotedPrice) || 0) * (Number(i.quantity) || 1), 0);
+        const rtExp = liveRt.reduce((s, r) => s + (Number(r.expectedValue) || 0), 0);
+        const rtRec = liveRt.reduce((s, r) => s + (r.receipts || []).reduce((a, b) => a + (Number(b.amount) || 0), 0), 0);
+        const rtOver = liveRt.filter((r) => r.status === 'Atrasada').reduce((s, r) => s + Math.max(0, (Number(r.expectedValue) || 0) - (r.receipts || []).reduce((a, b) => a + (Number(b.amount) || 0), 0)), 0);
+        return { projects: liveProjects.length, items: liveItems.length, totalEst, rtExp, rtRec, rtPend: Math.max(0, rtExp - rtRec), rtOver };
+      }, [liveProjects, liveItems, liveRt]);
+
+      const filteredLib = useMemo(() => liveLibrary.filter((p) => {
+        const q = libSearch.toLowerCase();
+        const mQ = !q || p.name.toLowerCase().includes(q) || (p.brand || '').toLowerCase().includes(q) || (p.color || '').toLowerCase().includes(q);
+        return mQ && (libArea === 'all' || p.areaId === libArea) && (libCat === 'all' || p.categoryId === libCat) && (libTag === 'all' || (p.tags || []).includes(libTag));
+      }), [liveLibrary, libSearch, libArea, libCat, libTag]);
+
+      const handleLogoUpload = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const r = new FileReader();
+        r.onload = () => { setSettings((s) => ({ ...s, brandLogo: r.result })); notify('Logotipo atualizado!'); };
+        r.readAsDataURL(file);
+      };
+
+      const navItems = [
+        { id: 'dashboard', label: 'Visão Geral' },
+        { id: 'projects', label: 'Clientes & Projetos' },
+        { id: 'library', label: 'Biblioteca' },
+        { id: 'rt', label: 'Reserva Técnica' },
+        { id: 'templates', label: 'Templates PDF' },
+        { id: 'suppliers', label: 'Fornecedores' },
+        { id: 'trash', label: 'Lixeira' },
+        { id: 'settings', label: 'Configurações' },
+      ];
+
+      const trashCount = [...projects, ...clients, ...library, ...suppliers, ...projectItems, ...rtRecords].filter((x) => x.deleted).length;
+
+      return (
+        <div className="min-h-screen flex bg-[#FAF9F7] text-[#2D2926]">
+          <aside className="hidden lg:flex flex-col w-60 bg-white border-r border-[#E8E3DC] sticky top-0 h-screen shrink-0 no-print">
+            <div className="p-5 border-b border-[#F2EEE9] flex flex-col items-center">
+              <StudioMozzaLogo size={48} customLogo={settings.brandLogo} />
+            </div>
+            <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+              {navItems.map((n) => (
+                <button
+                  key={n.id}
+                  onClick={() => setActiveTab(n.id)}
+                  className={`w-full text-left px-3.5 py-2.5 rounded-xl text-sm flex justify-between items-center transition ${
+                    activeTab === n.id ? 'bg-[#FBF2EF] text-[#C84B28] font-medium' : 'text-[#6E655E] hover:bg-[#FAF9F7]'
+                  }`}
+                >
+                  <span>{n.label}</span>
+                  {n.id === 'trash' && trashCount > 0 && <span className="text-[10px] bg-rose-100 text-rose-700 px-2 py-0.5 rounded-full">{trashCount}</span>}
+                </button>
+              ))}
+            </nav>
+            <div className="p-4 border-t border-[#F2EEE9] space-y-2">
+              <div className="flex items-center justify-between text-[11px] px-1">
+                <span className="text-[#6E655E]">Armazenamento</span>
+                <span className={
+                  cloudStatus === 'synced' ? 'text-emerald-700 font-medium' :
+                  (cloudStatus === 'connecting' || cloudStatus === 'syncing') ? 'text-amber-700' :
+                  cloudStatus === 'error' ? 'text-rose-600' : 'text-[#6E655E]'
+                } title={cloudMessage}>
+                  {cloudStatus === 'synced' ? 'Sincronizado' : cloudStatus === 'syncing' ? 'Sincronizando...' : cloudStatus === 'connecting' ? 'Conectando...' : cloudStatus === 'error' ? 'Erro conexão' : 'Modo Local'}
+                </span>
+              </div>
+              <select
+                value={activeUserId}
+                onChange={(e) => setActiveUserId(e.target.value)}
+                className="w-full text-xs px-3 py-2 rounded-xl border border-[#E8E3DC] bg-[#FAF9F7]"
+              >
+                {settings.users.map((u) => <option key={u.id} value={u.id}>{u.name} ({u.initials})</option>)}
+              </select>
+            </div>
+          </aside>
+
+          <div className="flex-1 flex flex-col min-w-0">
+            <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-[#E8E3DC] px-4 lg:px-8 h-16 flex items-center justify-between no-print">
+              <div className="flex items-center gap-3">
+                <div className="lg:hidden"><StudioMozzaLogo size={28} horizontal customLogo={settings.brandLogo} /></div>
+                <h1 className="hidden lg:block font-brand text-lg font-light">{navItems.find((n) => n.id === activeTab)?.label}</h1>
+              </div>
+              <div className="flex gap-2">
+                <button onClick={() => setProductModal({})} className="px-3.5 py-2 rounded-xl bg-[#C84B28] hover:bg-[#A83B1D] text-white text-xs font-medium">+ Novo Produto</button>
+              </div>
+            </header>
+
+            <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6 pb-24 lg:pb-10">
+              {activeTab === 'dashboard' && (
+                <div className="space-y-6">
+                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                    <div>
+                      <p className="text-xs uppercase tracking-[0.18em] text-[#C84B28] font-medium">
+                        Studio Mozza • PsicoArquitetura
+                      </p>
+                      <h2 className="font-brand text-2xl sm:text-3xl font-light text-[#2D2926] mt-1">
+                        Olá, {activeUserName}.
+                      </h2>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={() => { setActiveTab('projects'); setProjectModal({}); }}
+                        className="px-3.5 py-2 rounded-xl border border-[#E8E3DC] bg-white hover:border-[#C84B28] text-xs font-medium text-[#2D2926] transition"
+                      >
+                        + Novo Projeto
+                      </button>
+                      <button
+                        onClick={() => setActiveTab('templates')}
+                        className="px-3.5 py-2 rounded-xl bg-[#FBF2EF] text-[#C84B28] hover:bg-[#f5e4de] text-xs font-medium transition"
+                      >
+                        Editor de Templates PDF
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div className="bg-white border border-[#E8E3DC] rounded-2xl p-5">
+                      <div className="text-xs text-[#6E655E]">Projetos Ativos</div>
+                      <div className="text-2xl font-light mt-1">{metrics.projects}</div>
+                    </div>
+                    <div className="bg-white border border-[#E8E3DC] rounded-2xl p-5">
+                      <div className="text-xs text-[#6E655E]">Itens Especificados</div>
+                      <div className="text-2xl font-light mt-1">{metrics.items}</div>
+                    </div>
+                    <div className="bg-white border border-[#E8E3DC] rounded-2xl p-5">
+                      <div className="text-xs text-[#6E655E]">Estimativa Total</div>
+                      <div className="text-2xl font-light text-[#C84B28] mt-1">{formatBRL(metrics.totalEst)}</div>
+                    </div>
+                    <div className="bg-white border border-emerald-200 rounded-2xl p-5">
+                      <div className="text-xs text-emerald-700">RT Recebida</div>
+                      <div className="text-2xl font-light text-emerald-700 mt-1">{formatBRL(metrics.rtRec)}</div>
+                    </div>
+                  </div>
+
+                  <div className="bg-white border border-[#E8E3DC] rounded-2xl p-6 space-y-4">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div>
+                        <span className="text-[10px] uppercase tracking-[0.16em] bg-[#FBF2EF] text-[#C84B28] px-2.5 py-0.5 rounded-full font-medium">
+                          Privado • Studio Mozza
+                        </span>
+                        <h3 className="text-base font-medium text-[#2D2926] mt-2">Reserva Técnica (RT)</h3>
+                      </div>
+                      <button
+                        onClick={() => setActiveTab('rt')}
+                        className="text-xs text-[#C84B28] hover:underline font-medium"
+                      >
+                        Abrir painel completo →
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                      <div className="p-4 rounded-xl bg-[#FAF9F7] border border-[#E8E3DC]">
+                        <div className="text-[11px] text-[#6E655E]">RT Prevista</div>
+                        <div className="text-lg font-medium mt-1">{formatBRL(metrics.rtExp)}</div>
+                      </div>
+                      <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-100">
+                        <div className="text-[11px] text-emerald-700">RT Recebida</div>
+                        <div className="text-lg font-medium text-emerald-700 mt-1">{formatBRL(metrics.rtRec)}</div>
+                      </div>
+                      <div className="p-4 rounded-xl bg-amber-50/60 border border-amber-100">
+                        <div className="text-[11px] text-amber-700">RT Pendente</div>
+                        <div className="text-lg font-medium text-amber-700 mt-1">{formatBRL(metrics.rtPend)}</div>
+                      </div>
+                      <div className="p-4 rounded-xl bg-rose-50/60 border border-rose-100">
+                        <div className="text-[11px] text-rose-700">RT em Atraso</div>
+                        <div className="text-lg font-medium text-rose-700 mt-1">{formatBRL(metrics.rtOver)}</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'projects' && (
+                <div className="space-y-6">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                      {liveProjects.map((p) => (
+                        <button
+                          key={p.id}
+                          onClick={() => setSelectedProjectId(p.id)}
+                          className={`px-4 py-2 rounded-xl text-sm whitespace-nowrap transition border ${
+                            currentProject?.id === p.id
+                              ? 'bg-[#C84B28] text-white border-[#C84B28]'
+                              : 'bg-white text-[#2D2926] border-[#E8E3DC] hover:border-[#C84B28]'
+                          }`}
+                        >
+                          {p.name}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex gap-2 shrink-0">
+                      <button
+                        onClick={() => setClientModal({})}
+                        className="px-3 py-2 rounded-xl border border-[#E8E3DC] bg-white text-xs font-medium hover:border-[#C84B28]"
+                      >
+                        + Cliente
+                      </button>
+                      <button
+                        onClick={() => setProjectModal({})}
+                        className="px-3 py-2 rounded-xl bg-[#C84B28] text-white text-xs font-medium hover:bg-[#A83B1D]"
+                      >
+                        + Projeto
+                      </button>
+                    </div>
+                  </div>
+
+                  {currentProject ? (
+                    <div className="bg-white border border-[#E8E3DC] rounded-2xl overflow-hidden">
+                      <div className="p-6 border-b border-[#E8E3DC] flex flex-col md:flex-row md:items-center justify-between gap-4">
+                        <div>
+                          <div className="text-xs text-[#C84B28] font-medium uppercase tracking-wider">
+                            {currentProject.type || 'Projeto'}
+                          </div>
+                          <h2 className="font-brand text-2xl font-light text-[#2D2926] mt-0.5">
+                            {currentProject.name}
+                          </h2>
+                          <p className="text-xs text-[#6E655E] mt-1">
+                            Cliente: <strong className="text-[#2D2926] font-medium">{liveClients.find((c) => c.id === currentProject.clientId)?.name || '—'}</strong>
+                            {currentProject.address ? ` • ${currentProject.address}` : ''}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            onClick={() => setProjectModal(currentProject)}
+                            className="px-3.5 py-2 rounded-xl border border-[#E8E3DC] text-xs font-medium hover:border-[#C84B28]"
+                          >
+                            Editar Projeto
+                          </button>
+                          <button
+                            onClick={() => {
+                              if (confirm(`Mover o projeto "${currentProject.name}" para a lixeira?`)) {
+                                setProjects((prev) => prev.map((x) => x.id === currentProject.id ? { ...x, deleted: true } : x));
+                                logAction('Exclusão de Projeto', currentProject.name);
+                                notify('Projeto enviado para a lixeira.');
+                              }
+                            }}
+                            className="px-3.5 py-2 rounded-xl border border-rose-200 text-rose-600 text-xs font-medium hover:bg-rose-50"
+                          >
+                            Excluir Projeto
+                          </button>
+                          <button
+                            onClick={() => setActiveTab('library')}
+                            className="px-3.5 py-2 rounded-xl bg-[#FBF2EF] text-[#C84B28] text-xs font-medium hover:bg-[#f4e2db]"
+                          >
+                            + Adicionar da Biblioteca
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex gap-6 px-6 border-b border-[#F2EEE9] overflow-x-auto">
+                        {[
+                          { id: 'all', label: `Itens & Ambientes (${currentItems.length})` },
+                          { id: 'rt', label: `RT do Projeto (${currentRt.length})` },
+                          { id: 'pdf', label: 'Memorial PDF & Exportar' },
+                        ].map((t) => (
+                          <button
+                            key={t.id}
+                            onClick={() => setProjectSubTab(t.id)}
+                            className={`py-3.5 text-sm border-b-2 whitespace-nowrap transition ${
+                              projectSubTab === t.id
+                                ? 'border-[#C84B28] text-[#C84B28] font-medium'
+                                : 'border-transparent text-[#6E655E] hover:text-[#2D2926]'
+                            }`}
+                          >
+                            {t.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="p-6">
+                        {projectSubTab === 'all' && (
+                          <div className="space-y-6">
+                            {(currentProject.environments || settings.environments || []).map((env) => {
+                              const envItems = currentItems.filter((i) => i.environment === env);
+                              if (envItems.length === 0) return null;
+                              return (
+                                <div key={env} className="space-y-3">
+                                  <div className="flex items-center justify-between">
+                                    <h4 className="text-sm font-medium uppercase tracking-wider text-[#C84B28]">{env}</h4>
+                                    <span className="text-xs text-[#6E655E]">{envItems.length} {envItems.length === 1 ? 'item' : 'itens'}</span>
+                                  </div>
+                                  <div className="divide-y divide-[#F2EEE9] border border-[#E8E3DC] rounded-xl overflow-hidden">
+                                    {envItems.map((item) => (
+                                      <div key={item.id} className="p-4 bg-white flex flex-col md:flex-row md:items-center gap-4">
+                                        <img
+                                          src={item.imageUrl || 'https://placehold.co/120x120/FAF9F7/C84B28?text=Item'}
+                                          alt={item.name}
+                                          className="w-16 h-16 rounded-lg object-cover border border-[#E8E3DC] shrink-0"
+                                        />
+                                        <div className="flex-1 min-w-0">
+                                          <div className="text-sm font-medium text-[#2D2926]">{item.name}</div>
+                                          <div className="text-xs text-[#6E655E] mt-0.5">
+                                            {item.quantity || 1} {item.unit || 'Unidade'} • Unit.: {formatBRL(item.quotedPrice)} • Total:{' '}
+                                            <strong className="text-[#2D2926]">{formatBRL((Number(item.quotedPrice) || 0) * (Number(item.quantity) || 1))}</strong>
+                                          </div>
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                          <button
+                                            onClick={() => setEditItemModal(item)}
+                                            className="text-xs px-3 py-1.5 rounded-lg border border-[#E8E3DC] hover:border-[#C84B28]"
+                                          >
+                                            Editar
+                                          </button>
+                                          <button
+                                            onClick={() => {
+                                              if (confirm(`Mover "${item.name}" para a lixeira?`)) {
+                                                setProjectItems((prev) => prev.map((x) => x.id === item.id ? { ...x, deleted: true } : x));
+                                                logAction('Exclusão de Item do Projeto', item.name);
+                                                notify('Item enviado para a lixeira.');
+                                              }
+                                            }}
+                                            className="text-xs px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-600"
+                                          >
+                                            ✕
+                                          </button>
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                            {currentItems.length === 0 && (
+                              <div className="text-center py-12 text-sm text-[#6E655E]">
+                                Nenhum item vinculado a este projeto ainda.
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {projectSubTab === 'rt' && (
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-sm text-left">
+                              <thead>
+                                <tr className="border-b border-[#E8E3DC] text-xs text-[#6E655E] uppercase">
+                                  <th className="py-2.5 pr-4">Item</th>
+                                  <th className="py-2.5 pr-4">Previsto</th>
+                                  <th className="py-2.5 pr-4">Recebido</th>
+                                  <th className="py-2.5 pr-4">Status</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-[#F2EEE9]">
+                                {currentRt.map((r) => {
+                                  const rec = (r.receipts || []).reduce((s, rc) => s + Number(rc.amount || 0), 0);
+                                  return (
+                                    <tr key={r.id}>
+                                      <td className="py-3 pr-4 font-medium">{r.itemName}</td>
+                                      <td className="py-3 pr-4">{formatBRL(r.expectedValue)}</td>
+                                      <td className="py-3 pr-4 text-emerald-700">{formatBRL(rec)}</td>
+                                      <td className="py-3 pr-4"><span className={`text-xs px-2.5 py-1 rounded-full border ${badge(r.status)}`}>{r.status}</span></td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+
+                        {projectSubTab === 'pdf' && (() => {
+                          const clientName = liveClients.find((c) => c.id === currentProject.clientId)?.name || 'Cliente';
+                          const dateStr = new Date().toLocaleDateString('pt-BR');
+                          const allCanvas = coverTemplates.canvasElements || {};
+                          const coverEls = allCanvas.cover || [];
+                          const arqEls = allCanvas.arq || [];
+                          const intEls = allCanvas.int || [];
+                          const backEls = allCanvas.back || [];
+
+                          const arqItems = currentItems.filter((i) => i.areaId === 'arq');
+                          const intItems = currentItems.filter((i) => i.areaId !== 'arq');
+
+                          const groupByEnv = (items) => {
+                            const envs = Array.from(new Set([...(currentProject.environments || []), ...items.map((i) => i.environment).filter(Boolean)]));
+                            return envs.map((env) => ({ env, items: items.filter((i) => i.environment === env) })).filter((g) => g.items.length > 0);
+                          };
+
+                          const arqGroups = groupByEnv(arqItems);
+                          const intGroups = groupByEnv(intItems);
+
+                          const dyn = (txt) => (txt || '')
+                            .replaceAll('{projeto}', currentProject.name || '')
+                            .replaceAll('{cliente}', clientName)
+                            .replaceAll('{data}', dateStr);
+
+                          const renderCanvasSheet = (els, keyPrefix) => (
+                            <div key={keyPrefix} className="a4-page print-page relative overflow-hidden shadow-lg" style={{ backgroundColor: coverTemplates.bgColor || '#FAF9F7' }}>
+                              {els.map((el) => (
+                                <div
+                                  key={el.id}
+                                  className="absolute -translate-x-1/2 -translate-y-1/2"
+                                  style={{ left: `${el.x}%`, top: `${el.y}%`, opacity: el.opacity ?? 1 }}
+                                >
+                                  {el.type === 'logo' && <StudioMozzaLogo size={(el.size || 60) * 1.35} color={el.color || coverTemplates.accentColor} customLogo={settings.brandLogo} />}
+                                  {el.type === 'text' && (
+                                    <div style={{ fontFamily: el.fontFamily || 'Montserrat', fontSize: (el.fontSize || 18) * 1.25, fontWeight: el.fontWeight || '400', fontStyle: el.fontStyle || 'normal', textAlign: el.align || 'center', letterSpacing: `${el.letterSpacing || 0}px`, color: el.color || '#2D2926', whiteSpace: 'pre-wrap' }}>
+                                      {dyn(el.text)}
+                                    </div>
+                                  )}
+                                  {el.type === 'rect' && (
+                                    <div style={{ width: ((el.w || 25) / 100) * 794, height: Math.max(2, ((el.h || 1) / 100) * 1123), backgroundColor: el.color || coverTemplates.accentColor, borderRadius: el.radius || 0 }} />
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          );
+
+                          const catOrder = (settings.categories || []).map((c) => c.id);
+                          const groupByCategory = (items) => {
+                            const map = new Map();
+                            items.forEach((item) => {
+                              const cat = (settings.categories || []).find((c) => c.id === item.categoryId);
+                              const key = cat ? cat.id : '__OUTROS__';
+                              const label = cat ? cat.name.toUpperCase() : 'OUTROS';
+                              if (!map.has(key)) map.set(key, { key, label, items: [] });
+                              map.get(key).items.push(item);
+                            });
+                            return Array.from(map.values()).sort((a, b) => {
+                              if (a.key === '__OUTROS__') return 1;
+                              if (b.key === '__OUTROS__') return -1;
+                              return catOrder.indexOf(a.key) - catOrder.indexOf(b.key);
+                            });
+                          };
+
+                          const renderModalitySection = (title, groups, els, prefix) => {
+                            if (groups.length === 0) return null;
+                            return (
+                              <React.Fragment key={prefix}>
+                                {renderCanvasSheet(els, `${prefix}_open`)}
+                                {groups.map((g, idx) => {
+                                  const catGroups = groupByCategory(g.items);
+                                  const envTotal = g.items.reduce(
+                                    (sum, it) => sum + (Number(it.quantity) || 1) * (Number(it.quotedPrice) || 0),
+                                    0
+                                  );
+                                  return (
+                                    <React.Fragment key={`${prefix}_${g.env}_${idx}`}>
+                                      <div className="a4-page print-page flex flex-col items-center justify-center p-16 text-center shadow-lg" style={{ backgroundColor: coverTemplates.bgColor || '#FAF9F7' }}>
+                                        <div className="text-[11px] uppercase tracking-[0.25em] text-[#6E655E] mb-3">{title}</div>
+                                        <div className="w-16 h-px mb-6" style={{ backgroundColor: coverTemplates.accentColor || '#C84B28' }} />
+                                        <h2 className="font-brand text-4xl font-light text-[#2D2926]">{g.env}</h2>
+                                        <div className="text-xs text-[#6E655E] mt-4">{currentProject.name}</div>
+                                      </div>
+                                      <div className="a4-page print-page bg-white p-12 space-y-6 shadow-lg">
+                                        <div className="flex items-center justify-between border-b border-[#E8E3DC] pb-4">
+                                          <StudioMozzaLogo size={30} horizontal customLogo={settings.brandLogo} />
+                                          <div className="text-right text-xs text-[#6E655E]">
+                                            <div className="font-medium text-[#2D2926]">{title} • {g.env.toUpperCase()}</div>
+                                            <div>{currentProject.name} • {dateStr}</div>
+                                          </div>
+                                        </div>
+                                        <div className="space-y-6">
+                                          {catGroups.map((cg) => (
+                                            <div key={cg.key} className="space-y-3" style={{ breakInside: 'avoid' }}>
+                                              <h3 className="font-brand text-xs font-semibold uppercase tracking-[0.2em] text-[#C84B28] border-b border-[#F0D5CC] pb-1.5">
+                                                {cg.label}
+                                              </h3>
+                                              <div className="space-y-4">
+                                                {cg.items.map((item) => {
+                                                  const qty = Number(item.quantity) || 1;
+                                                  const unitPrice = Number(item.quotedPrice) || 0;
+                                                  return (
+                                                    <div key={item.id} className="flex gap-4 pb-4 border-b border-[#F2EEE9]">
+                                                      {pdfFields.image && (
+                                                        <img src={item.imageUrl || 'https://placehold.co/200x200/FAF9F7/C84B28?text=Item'} alt={item.name} className="w-24 h-24 rounded-xl object-cover border border-[#E8E3DC] shrink-0" />
+                                                      )}
+                                                      <div className="flex-1 text-xs space-y-1">
+                                                        {pdfFields.name && <div className="text-sm font-medium text-[#2D2926]">{item.name}</div>}
+                                                        {pdfFields.brandModel && (item.brand || item.model) && (
+                                                          <div className="text-[#6E655E]">{[item.brand, item.model].filter(Boolean).join(' • ')}</div>
+                                                        )}
+                                                        {pdfFields.dimensions && item.dimensions && <div className="text-[#6E655E]">Dimensões: {item.dimensions}</div>}
+                                                        {pdfFields.supplier && (
+                                                          <div className="text-[#6E655E]">Fornecedor: {suppliers.find((s) => s.id === item.supplierId)?.name || '—'}</div>
+                                                        )}
+                                                        {pdfFields.quantity && <div className="text-[#6E655E]">Quantidade: {qty} {item.unit || 'Unidade'}</div>}
+                                                        {pdfFields.price && (
+                                                          <div className="text-[#2D2926] font-medium">
+                                                            Unit.: {formatBRL(unitPrice)} • Total: {formatBRL(qty * unitPrice)}
+                                                          </div>
+                                                        )}
+                                                        {pdfFields.description && item.description && <div className="text-[#6E655E] pt-0.5">{item.description}</div>}
+                                                      </div>
+                                                    </div>
+                                                  );
+                                                })}
+                                              </div>
+                                            </div>
+                                          ))}
+                                        </div>
+
+                                        <div className="pt-4" style={{ breakInside: 'avoid' }}>
+                                          <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#2D2926] mb-2">
+                                            RESUMO DE INVESTIMENTO — {g.env.toUpperCase()}
+                                          </div>
+                                          <table className="w-full text-xs border-collapse border border-[#E8E3DC]">
+                                            <thead>
+                                              <tr className="bg-[#FAF9F7] text-[#6E655E] uppercase text-[10px]">
+                                                <th className="p-2.5 text-left border-b border-[#E8E3DC]">Item</th>
+                                                <th className="p-2.5 text-center border-b border-[#E8E3DC]">Quantidade</th>
+                                                {pdfFields.price && (
+                                                  <>
+                                                    <th className="p-2.5 text-right border-b border-[#E8E3DC]">Valor unitário</th>
+                                                    <th className="p-2.5 text-right border-b border-[#E8E3DC]">Valor total</th>
+                                                  </>
+                                                )}
+                                              </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-[#F2EEE9]">
+                                              {g.items.map((item) => {
+                                                const qty = Number(item.quantity) || 1;
+                                                const unitPrice = Number(item.quotedPrice) || 0;
+                                                return (
+                                                  <tr key={item.id}>
+                                                    <td className="p-2.5 text-[#2D2926]">{item.name}</td>
+                                                    <td className="p-2.5 text-center text-[#6E655E]">{qty}</td>
+                                                    {pdfFields.price && (
+                                                      <>
+                                                        <td className="p-2.5 text-right text-[#6E655E]">{formatBRL(unitPrice)}</td>
+                                                        <td className="p-2.5 text-right font-medium text-[#2D2926]">{formatBRL(qty * unitPrice)}</td>
+                                                      </>
+                                                    )}
+                                                  </tr>
+                                                );
+                                              })}
+                                            </tbody>
+                                            {pdfFields.price && (
+                                              <tfoot>
+                                                <tr className="bg-[#FBF2EF]">
+                                                  <td colSpan={3} className="p-3 text-right font-semibold uppercase tracking-wider text-[#C84B28]">
+                                                    TOTAL DO AMBIENTE:
+                                                  </td>
+                                                  <td className="p-3 text-right font-bold text-sm text-[#C84B28]">
+                                                    {formatBRL(envTotal)}
+                                                  </td>
+                                                </tr>
+                                              </tfoot>
+                                            )}
+                                          </table>
+                                        </div>
+                                      </div>
+                                    </React.Fragment>
+                                  );
+                                })}
+                              </React.Fragment>
+                            );
+                          };
+
+                          const handleExportPdfWindow = () => {
+                            const container = document.getElementById('mm-pdf-export-root');
+                            if (!container) return;
+                            const win = window.open('', '_blank');
+                            if (!win) {
+                              window.print();
+                              return;
+                            }
+                            const styles = Array.from(document.querySelectorAll('style, link[rel="stylesheet"]')).map((n) => n.outerHTML).join('\n');
+                            win.document.write(`<!DOCTYPE html><html><head><title>Memorial - ${currentProject.name}</title>${styles}<style>body{margin:0;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact;} .a4-page{box-shadow:none!important;margin:0!important;page-break-after:always;break-after:page;} .a4-page:last-child{page-break-after:auto;break-after:auto;}</style></head><body>${container.innerHTML}<script>window.onload=function(){setTimeout(function(){window.print();},250);};<\/script></body></html>`);
+                            win.document.close();
+                            logAction('Emissão de PDF', `${currentProject.name} (${dateStr})`);
+                            notify('Janela de exportação PDF aberta.');
+                          };
+
+                          return (
+                            <div className="space-y-6">
+                              <div className="flex flex-wrap items-center justify-between gap-3 bg-[#FAF9F7] border border-[#E8E3DC] rounded-2xl p-4">
+                                <div className="flex flex-wrap gap-3 text-xs">
+                                  {[
+                                    ['image', 'Imagem'],
+                                    ['name', 'Nome'],
+                                    ['brandModel', 'Marca/Modelo'],
+                                    ['dimensions', 'Dimensões'],
+                                    ['supplier', 'Fornecedor'],
+                                    ['quantity', 'Quantidade'],
+                                    ['price', 'Valores'],
+                                    ['description', 'Descrição'],
+                                  ].map(([k, lbl]) => (
+                                    <label key={k} className="flex items-center gap-1.5 cursor-pointer">
+                                      <input type="checkbox" checked={Boolean(pdfFields[k])} onChange={(e) => setPdfFields({ ...pdfFields, [k]: e.target.checked })} className="accent-[#C84B28]" />
+                                      <span>{lbl}</span>
+                                    </label>
+                                  ))}
+                                </div>
+                                <div className="flex gap-2">
+                                  <button onClick={handleExportPdfWindow} className="px-4 py-2 rounded-xl bg-[#C84B28] text-white text-xs font-medium hover:bg-[#A83B1D]">
+                                    Exportar / Salvar PDF (A4)
+                                  </button>
+                                  <button onClick={() => setActiveTab('templates')} className="px-3.5 py-2 rounded-xl border border-[#E8E3DC] bg-white text-xs font-medium">
+                                    Editar Capas (Canva)
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div id="mm-pdf-export-root" className="flex flex-col items-center gap-6 bg-[#EAE6DF] p-6 rounded-2xl overflow-x-auto">
+                                {renderCanvasSheet(coverEls, 'cover')}
+                                {renderModalitySection('PROJETO ARQUITETÔNICO', arqGroups, arqEls, 'arq')}
+                                {renderModalitySection('PROJETO DE INTERIORES', intGroups, intEls, 'int')}
+                                {renderCanvasSheet(backEls, 'back')}
+                              </div>
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="bg-white border border-[#E8E3DC] rounded-2xl p-8 text-center text-sm text-[#6E655E]">
+                      Nenhum projeto ativo. Clique em <strong>+ Projeto</strong> para criar.
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeTab === 'templates' && (() => {
+                const defaultCanvas = {
+                  cover: [
+                    { id: 'el_logo', type: 'logo', x: 50, y: 24, size: 72, color: coverTemplates.accentColor, opacity: 1 },
+                    { id: 'el_line', type: 'rect', x: 50, y: 43, w: 22, h: 0.4, color: coverTemplates.accentColor, radius: 0, opacity: 0.6 },
+                    { id: 'el_title', type: 'text', x: 50, y: 50, text: coverTemplates.coverTitle || 'MEMORIAL DE COMPRAS', fontFamily: 'Montserrat', fontSize: 28, fontWeight: '300', fontStyle: 'normal', align: 'center', letterSpacing: 2, color: '#2D2926', opacity: 1 },
+                    { id: 'el_proj', type: 'text', x: 50, y: 58, text: '{projeto}', fontFamily: 'Montserrat', fontSize: 18, fontWeight: '400', fontStyle: 'normal', align: 'center', letterSpacing: 1, color: coverTemplates.accentColor, opacity: 1 },
+                    { id: 'el_cli', type: 'text', x: 50, y: 65, text: 'Cliente: {cliente}', fontFamily: 'Inter', fontSize: 12, fontWeight: '400', fontStyle: 'normal', align: 'center', letterSpacing: 0, color: '#6E655E', opacity: 1 },
+                    { id: 'el_date', type: 'text', x: 50, y: 88, text: 'Emitido em {data}', fontFamily: 'Inter', fontSize: 10, fontWeight: '400', fontStyle: 'normal', align: 'center', letterSpacing: 0, color: '#6E655E', opacity: 0.8 },
+                  ],
+                  arq: [
+                    { id: 'arq_sub', type: 'text', x: 50, y: 44, text: 'MODALIDADE DO MEMORIAL', fontFamily: 'Inter', fontSize: 10, fontWeight: '500', fontStyle: 'normal', align: 'center', letterSpacing: 4, color: '#6E655E', opacity: 1 },
+                    { id: 'arq_title', type: 'text', x: 50, y: 52, text: coverTemplates.arqTitle || 'PROJETO ARQUITETÔNICO', fontFamily: 'Montserrat', fontSize: 26, fontWeight: '300', fontStyle: 'normal', align: 'center', letterSpacing: 2, color: coverTemplates.accentColor, opacity: 1 },
+                  ],
+                  int: [
+                    { id: 'int_sub', type: 'text', x: 50, y: 44, text: 'MODALIDADE DO MEMORIAL', fontFamily: 'Inter', fontSize: 10, fontWeight: '500', fontStyle: 'normal', align: 'center', letterSpacing: 4, color: '#6E655E', opacity: 1 },
+                    { id: 'int_title', type: 'text', x: 50, y: 52, text: coverTemplates.intTitle || 'PROJETO DE INTERIORES', fontFamily: 'Montserrat', fontSize: 26, fontWeight: '300', fontStyle: 'normal', align: 'center', letterSpacing: 2, color: coverTemplates.accentColor, opacity: 1 },
+                  ],
+                  back: [
+                    { id: 'bc_logo', type: 'logo', x: 50, y: 44, size: 60, color: coverTemplates.accentColor, opacity: 1 },
+                    { id: 'bc_msg', type: 'text', x: 50, y: 60, text: coverTemplates.backMessage || 'Espaços que acolhem a sua história.', fontFamily: 'Playfair Display', fontSize: 16, fontWeight: '400', fontStyle: 'italic', align: 'center', letterSpacing: 0, color: '#6E655E', opacity: 1 },
+                  ],
+                };
+                const allCanvas = { ...defaultCanvas, ...(coverTemplates.canvasElements || {}) };
+                const elements = allCanvas[tplPage] || [];
+                const selectedEl = elements.find((e) => e.id === selectedElId) || null;
+
+                const saveElements = (nextEls) => {
+                  setCoverTemplates((prev) => ({
+                    ...prev,
+                    canvasElements: { ...allCanvas, [tplPage]: nextEls },
+                  }));
+                };
+
+                const updateEl = (id, patch) => {
+                  saveElements(elements.map((e) => (e.id === id ? { ...e, ...patch } : e)));
+                };
+
+                const addEl = (type) => {
+                  const id = uid('el');
+                  let newEl;
+                  if (type === 'text') {
+                    newEl = { id, type: 'text', x: 50, y: 50, text: 'Novo Título', fontFamily: 'Montserrat', fontSize: 20, fontWeight: '400', fontStyle: 'normal', align: 'center', letterSpacing: 1, color: '#2D2926', opacity: 1 };
+                  } else if (type === 'rect') {
+                    newEl = { id, type: 'rect', x: 50, y: 50, w: 30, h: 1.5, color: coverTemplates.accentColor || '#C84B28', radius: 0, opacity: 1 };
+                  } else {
+                    newEl = { id, type: 'logo', x: 50, y: 50, size: 54, color: coverTemplates.accentColor || '#C84B28', opacity: 1 };
+                  }
+                  saveElements([...elements, newEl]);
+                  setSelectedElId(id);
+                };
+
+                const duplicateEl = (el) => {
+                  const copy = { ...el, id: uid('el'), x: Math.min(92, el.x + 4), y: Math.min(92, el.y + 4) };
+                  saveElements([...elements, copy]);
+                  setSelectedElId(copy.id);
+                };
+
+                const deleteEl = (id) => {
+                  saveElements(elements.filter((e) => e.id !== id));
+                  if (selectedElId === id) setSelectedElId(null);
+                };
+
+                const handleCanvasPointerMove = (e) => {
+                  if (!draggingEl || !canvasRef.current) return;
+                  const rect = canvasRef.current.getBoundingClientRect();
+                  const x = Math.max(4, Math.min(96, ((e.clientX - rect.left) / rect.width) * 100));
+                  const y = Math.max(4, Math.min(96, ((e.clientY - rect.top) / rect.height) * 100));
+                  updateEl(draggingEl, { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)) });
+                };
+
+                const previewDyn = (txt) => (txt || '')
+                  .replaceAll('{projeto}', currentProject?.name || 'Nome do Projeto')
+                  .replaceAll('{cliente}', clients.find((c) => c.id === currentProject?.clientId)?.name || 'Cliente')
+                  .replaceAll('{data}', new Date().toLocaleDateString('pt-BR'));
+
+                return (
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-[#E8E3DC] rounded-2xl p-3">
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          { id: 'cover', label: 'Capa Principal' },
+                          { id: 'arq', label: 'Abertura Arquitetônico' },
+                          { id: 'int', label: 'Abertura Interiores' },
+                          { id: 'back', label: 'Contracapa' },
+                        ].map((pg) => (
+                          <button
+                            key={pg.id}
+                            onClick={() => { setTplPage(pg.id); setSelectedElId(null); }}
+                            className={`px-3 py-1.5 rounded-xl text-xs border transition ${tplPage === pg.id ? 'bg-[#C84B28] text-white border-[#C84B28]' : 'bg-[#FAF9F7] border-[#E8E3DC] text-[#6E655E]'}`}
+                          >
+                            {pg.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button onClick={() => addEl('text')} className="px-3 py-1.5 rounded-xl bg-[#FBF2EF] text-[#C84B28] text-xs font-medium">+ Texto / Título</button>
+                        <button onClick={() => addEl('rect')} className="px-3 py-1.5 rounded-xl border border-[#E8E3DC] bg-white text-xs">+ Forma / Linha</button>
+                        <button onClick={() => addEl('logo')} className="px-3 py-1.5 rounded-xl border border-[#E8E3DC] bg-white text-xs">+ Logotipo</button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                      <div className="lg:col-span-4 bg-white border border-[#E8E3DC] rounded-2xl p-5 space-y-4 text-xs h-fit">
+                        <div className="space-y-2 pb-3 border-b border-[#F2EEE9]">
+                          <div className="font-medium text-sm text-[#2D2926]">Página</div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[#6E655E]">Cor de fundo</span>
+                            <input type="color" value={coverTemplates.bgColor} onChange={(e) => setCoverTemplates({ ...coverTemplates, bgColor: e.target.value })} className="w-8 h-6 rounded border border-[#E8E3DC] cursor-pointer" />
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[#6E655E]">Cor de destaque</span>
+                            <input type="color" value={coverTemplates.accentColor} onChange={(e) => setCoverTemplates({ ...coverTemplates, accentColor: e.target.value })} className="w-8 h-6 rounded border border-[#E8E3DC] cursor-pointer" />
+                          </div>
+                        </div>
+
+                        {selectedEl ? (
+                          <div className="space-y-3">
+                            <div className="flex items-center justify-between">
+                              <span className="font-medium text-sm text-[#C84B28]">
+                                {selectedEl.type === 'text' ? 'Editar Texto' : selectedEl.type === 'logo' ? 'Editar Logotipo' : 'Editar Forma'}
+                              </span>
+                              <div className="flex gap-1.5">
+                                <button onClick={() => duplicateEl(selectedEl)} className="px-2 py-1 rounded-lg border border-[#E8E3DC] hover:border-[#C84B28]">Duplicar</button>
+                                <button onClick={() => deleteEl(selectedEl.id)} className="px-2 py-1 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50">Excluir</button>
+                              </div>
+                            </div>
+
+                            {selectedEl.type === 'text' && (
+                              <>
+                                <div>
+                                  <label className="block text-[#6E655E] mb-1">Conteúdo (use {'{projeto}'}, {'{cliente}'}, {'{data}'})</label>
+                                  <textarea
+                                    rows="2"
+                                    value={selectedEl.text}
+                                    onChange={(e) => updateEl(selectedEl.id, { text: e.target.value })}
+                                    className="w-full px-2.5 py-1.5 rounded-xl border border-[#E8E3DC]"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[#6E655E] mb-1">Fonte</label>
+                                  <select
+                                    value={selectedEl.fontFamily || 'Montserrat'}
+                                    onChange={(e) => updateEl(selectedEl.id, { fontFamily: e.target.value })}
+                                    className="w-full px-2.5 py-1.5 rounded-xl border border-[#E8E3DC] bg-white"
+                                  >
+                                    <option value="Montserrat">Montserrat (Moderna)</option>
+                                    <option value="Inter">Inter (Minimalista)</option>
+                                    <option value="Playfair Display">Playfair Display (Serifada)</option>
+                                    <option value="Cormorant Garamond">Cormorant Garamond (Editorial)</option>
+                                    <option value="Georgia">Georgia (Clássica)</option>
+                                    <option value="Courier New">Courier New (Monoespaçada)</option>
+                                  </select>
+                                </div>
+                                <div className="grid grid-cols-2 gap-2">
+                                  <div>
+                                    <label className="block text-[#6E655E] mb-1">Tamanho ({selectedEl.fontSize}px)</label>
+                                    <input type="range" min="8" max="64" value={selectedEl.fontSize || 18} onChange={(e) => updateEl(selectedEl.id, { fontSize: Number(e.target.value) })} className="w-full accent-[#C84B28]" />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[#6E655E] mb-1">Espaçamento ({selectedEl.letterSpacing || 0}px)</label>
+                                    <input type="range" min="0" max="12" step="0.5" value={selectedEl.letterSpacing || 0} onChange={(e) => updateEl(selectedEl.id, { letterSpacing: Number(e.target.value) })} className="w-full accent-[#C84B28]" />
+                                  </div>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  <button
+                                    onClick={() => updateEl(selectedEl.id, { fontWeight: selectedEl.fontWeight === '600' ? '300' : '600' })}
+                                    className={`px-2.5 py-1 rounded-lg border font-bold ${selectedEl.fontWeight === '600' ? 'bg-[#FBF2EF] border-[#C84B28] text-[#C84B28]' : 'border-[#E8E3DC]'}`}
+                                  >
+                                    B
+                                  </button>
+                                  <button
+                                    onClick={() => updateEl(selectedEl.id, { fontStyle: selectedEl.fontStyle === 'italic' ? 'normal' : 'italic' })}
+                                    className={`px-2.5 py-1 rounded-lg border italic ${selectedEl.fontStyle === 'italic' ? 'bg-[#FBF2EF] border-[#C84B28] text-[#C84B28]' : 'border-[#E8E3DC]'}`}
+                                  >
+                                    I
+                                  </button>
+                                  {['left', 'center', 'right'].map((al) => (
+                                    <button
+                                      key={al}
+                                      onClick={() => updateEl(selectedEl.id, { align: al })}
+                                      className={`px-2.5 py-1 rounded-lg border ${selectedEl.align === al ? 'bg-[#FBF2EF] border-[#C84B28] text-[#C84B28]' : 'border-[#E8E3DC]'}`}
+                                    >
+                                      {al === 'left' ? 'Esq' : al === 'center' ? 'Centro' : 'Dir'}
+                                    </button>
+                                  ))}
+                                </div>
+                              </>
+                            )}
+
+                            {selectedEl.type === 'logo' && (
+                              <div>
+                                <label className="block text-[#6E655E] mb-1">Tamanho do Logo ({selectedEl.size}px)</label>
+                                <input type="range" min="24" max="150" value={selectedEl.size || 60} onChange={(e) => updateEl(selectedEl.id, { size: Number(e.target.value) })} className="w-full accent-[#C84B28]" />
+                              </div>
+                            )}
+
+                            {selectedEl.type === 'rect' && (
+                              <div className="space-y-2">
+                                <div>
+                                  <label className="block text-[#6E655E] mb-1">Largura ({selectedEl.w}%)</label>
+                                  <input type="range" min="2" max="100" value={selectedEl.w || 25} onChange={(e) => updateEl(selectedEl.id, { w: Number(e.target.value) })} className="w-full accent-[#C84B28]" />
+                                </div>
+                                <div>
+                                  <label className="block text-[#6E655E] mb-1">Altura ({selectedEl.h}%)</label>
+                                  <input type="range" min="0.2" max="100" step="0.2" value={selectedEl.h || 1} onChange={(e) => updateEl(selectedEl.id, { h: Number(e.target.value) })} className="w-full accent-[#C84B28]" />
+                                </div>
+                                <div>
+                                  <label className="block text-[#6E655E] mb-1">Arredondamento ({selectedEl.radius || 0}px)</label>
+                                  <input type="range" min="0" max="120" value={selectedEl.radius || 0} onChange={(e) => updateEl(selectedEl.id, { radius: Number(e.target.value) })} className="w-full accent-[#C84B28]" />
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#F2EEE9]">
+                              <span className="text-[#6E655E]">Cor do elemento</span>
+                              <input type="color" value={selectedEl.color || '#2D2926'} onChange={(e) => updateEl(selectedEl.id, { color: e.target.value })} className="w-8 h-6 rounded border border-[#E8E3DC] cursor-pointer" />
+                            </div>
+                            <div>
+                              <label className="block text-[#6E655E] mb-1">Opacidade ({Math.round((selectedEl.opacity ?? 1) * 100)}%)</label>
+                              <input type="range" min="0.1" max="1" step="0.05" value={selectedEl.opacity ?? 1} onChange={(e) => updateEl(selectedEl.id, { opacity: Number(e.target.value) })} className="w-full accent-[#C84B28]" />
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="text-[#6E655E] py-4">
+                            Clique em qualquer elemento na folha ao lado para editar fonte, tamanho, cor, formato e posição. <strong>Arraste e solte</strong> livremente para posicionar!
+                          </div>
+                        )}
+
+                        <div className="pt-3 border-t border-[#F2EEE9] space-y-1.5">
+                          <div className="text-[11px] font-medium text-[#6E655E]">Camadas desta página</div>
+                          {elements.map((el) => (
+                            <button
+                              key={el.id}
+                              onClick={() => setSelectedElId(el.id)}
+                              className={`w-full text-left px-2.5 py-1.5 rounded-lg border text-[11px] truncate ${selectedElId === el.id ? 'bg-[#FBF2EF] border-[#C84B28] text-[#C84B28]' : 'bg-[#FAF9F7] border-[#E8E3DC]'}`}
+                            >
+                              {el.type === 'text' ? `T: ${el.text}` : el.type === 'logo' ? 'Logotipo Studio Mozza' : 'Forma / Linha'}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="lg:col-span-8 flex justify-center bg-[#EAE6DF] rounded-2xl p-5 overflow-auto">
+                        <div
+                          ref={canvasRef}
+                          onPointerMove={handleCanvasPointerMove}
+                          onPointerUp={() => setDraggingEl(null)}
+                          onPointerLeave={() => setDraggingEl(null)}
+                          onClick={(e) => { if (e.target === canvasRef.current) setSelectedElId(null); }}
+                          className="relative shadow-xl select-none shrink-0"
+                          style={{ width: 420, height: 594, backgroundColor: coverTemplates.bgColor }}
+                        >
+                          {elements.map((el) => {
+                            const isSel = selectedElId === el.id;
+                            return (
+                              <div
+                                key={el.id}
+                                onPointerDown={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedElId(el.id);
+                                  setDraggingEl(el.id);
+                                }}
+                                className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-move ${isSel ? 'ring-2 ring-[#C84B28] ring-offset-2 rounded' : 'hover:ring-1 hover:ring-[#C84B28]/50'}`}
+                                style={{ left: `${el.x}%`, top: `${el.y}%`, opacity: el.opacity ?? 1 }}
+                              >
+                                {el.type === 'logo' && (
+                                  <StudioMozzaLogo size={el.size || 60} color={el.color || coverTemplates.accentColor} customLogo={settings.brandLogo} />
+                                )}
+                                {el.type === 'text' && (
+                                  <div
+                                    style={{
+                                      fontFamily: el.fontFamily || 'Montserrat',
+                                      fontSize: (el.fontSize || 18) * 0.72,
+                                      fontWeight: el.fontWeight || '400',
+                                      fontStyle: el.fontStyle || 'normal',
+                                      textAlign: el.align || 'center',
+                                      letterSpacing: `${el.letterSpacing || 0}px`,
+                                      color: el.color || '#2D2926',
+                                      whiteSpace: 'pre-wrap',
+                                      minWidth: 40,
+                                    }}
+                                  >
+                                    {previewDyn(el.text)}
+                                  </div>
+                                )}
+                                {el.type === 'rect' && (
+                                  <div
+                                    style={{
+                                      width: ((el.w || 25) / 100) * 420,
+                                      height: Math.max(2, ((el.h || 1) / 100) * 594),
+                                      backgroundColor: el.color || coverTemplates.accentColor,
+                                      borderRadius: el.radius || 0,
+                                    }}
+                                  />
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {activeTab === 'library' && (
+                <div className="space-y-5">
+                  <div className="bg-white border border-[#E8E3DC] rounded-2xl p-4 space-y-3">
+                    <div className="flex flex-wrap gap-3 items-center justify-between">
+                      <input
+                        type="text"
+                        value={libSearch}
+                        onChange={(e) => setLibSearch(e.target.value)}
+                        placeholder="Buscar por nome, marca ou cor..."
+                        className="flex-1 min-w-[200px] px-3.5 py-2 rounded-xl bg-[#FAF9F7] border border-[#E8E3DC] text-sm outline-none focus:border-[#C84B28]"
+                      />
+                      <button
+                        onClick={() => setProductModal({})}
+                        className="px-4 py-2 rounded-xl bg-[#C84B28] text-white text-xs font-medium"
+                      >
+                        + Novo Produto
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-2 text-xs">
+                      <select
+                        value={libArea}
+                        onChange={(e) => { setLibArea(e.target.value); setLibCat('all'); }}
+                        className="px-3 py-1.5 rounded-lg border border-[#E8E3DC] bg-[#FAF9F7]"
+                      >
+                        <option value="all">Todas as Áreas</option>
+                        {settings.areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                      </select>
+                      <select
+                        value={libCat}
+                        onChange={(e) => setLibCat(e.target.value)}
+                        className="px-3 py-1.5 rounded-lg border border-[#E8E3DC] bg-[#FAF9F7]"
+                      >
+                        <option value="all">Todas as Categorias</option>
+                        {settings.categories
+                          .filter((c) => libArea === 'all' || c.areaId === libArea)
+                          .map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                      </select>
+                      <select
+                        value={libTag}
+                        onChange={(e) => setLibTag(e.target.value)}
+                        className="px-3 py-1.5 rounded-lg border border-[#E8E3DC] bg-[#FAF9F7]"
+                      >
+                        <option value="all">Todas as Etiquetas</option>
+                        {(settings.tags || []).map((t) => <option key={t} value={t}>{t}</option>)}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                    {filteredLib.map((p) => {
+                      const catName = settings.categories.find((c) => c.id === p.categoryId)?.name || '—';
+                      return (
+                        <div key={p.id} className="bg-white border border-[#E8E3DC] rounded-2xl overflow-hidden flex flex-col">
+                          <img
+                            src={p.imageUrl || 'https://placehold.co/400x260/FAF9F7/C84B28?text=Produto'}
+                            alt={p.name}
+                            className="w-full h-44 object-cover bg-[#FAF9F7]"
+                          />
+                          <div className="p-4 flex-1 flex flex-col">
+                            <div className="text-[11px] text-[#C84B28] font-medium">
+                              {catName}{p.subcategory ? ` • ${p.subcategory}` : ''}
+                            </div>
+                            <h4 className="text-sm font-medium mt-0.5 line-clamp-2">{p.name}</h4>
+                            <div className="text-xs text-[#6E655E] mt-1">
+                              {p.brand || '—'}{p.color ? ` • ${p.color}` : ''}
+                            </div>
+                            <div className="text-sm font-medium mt-auto pt-3">
+                              {formatBRL(p.unitPrice)} <span className="text-[11px] font-normal text-[#6E655E]">/ {p.unit || 'Unidade'}</span>
+                            </div>
+                            <div className="flex gap-1.5 mt-3 pt-3 border-t border-[#F2EEE9]">
+                              <button
+                                onClick={() => currentProject ? setAddToProjProd(p) : notify('Crie ou selecione um projeto primeiro.')}
+                                className="flex-1 py-1.5 rounded-lg bg-[#FBF2EF] text-[#C84B28] text-xs font-medium"
+                              >
+                                + Projeto
+                              </button>
+                              <button
+                                onClick={() => setProductModal(p)}
+                                className="px-2.5 py-1.5 rounded-lg border border-[#E8E3DC] text-xs"
+                              >
+                                Editar
+                              </button>
+                              <button
+                                onClick={() => {
+                                  if (confirm(`Mover "${p.name}" para a lixeira?`)) {
+                                    setLibrary((prev) => prev.map((x) => x.id === p.id ? { ...x, deleted: true } : x));
+                                    logAction('Exclusão de Produto', p.name);
+                                    notify('Produto enviado para a lixeira.');
+                                  }
+                                }}
+                                className="px-2 py-1.5 rounded-lg border border-rose-200 text-rose-600 text-xs"
+                                title="Excluir"
+                              >
+                                ✕
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {filteredLib.length === 0 && (
+                      <div className="col-span-full text-center py-12 text-sm text-[#6E655E]">
+                        Nenhum produto encontrado na biblioteca.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'rt' && (
+                <div className="space-y-5">
+                  <div className="flex justify-between items-center flex-wrap gap-3">
+                    <div>
+                      <span className="text-[10px] uppercase tracking-[0.16em] bg-[#FBF2EF] text-[#C84B28] px-2.5 py-0.5 rounded-full font-medium">
+                        Privado • Studio Mozza
+                      </span>
+                      <h2 className="font-brand text-xl font-light mt-1">Reserva Técnica (RT)</h2>
+                    </div>
+                    <button
+                      onClick={() => setRtModal({ projectId: currentProject?.id || liveProjects[0]?.id || '' })}
+                      className="px-4 py-2 rounded-xl bg-[#C84B28] text-white text-xs font-medium"
+                    >
+                      + Nova RT
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div className="bg-white border border-[#E8E3DC] rounded-2xl p-4"><div className="text-xs text-[#6E655E]">Prevista</div><div className="text-xl font-light mt-1">{formatBRL(metrics.rtExp)}</div></div>
+                    <div className="bg-white border border-emerald-200 rounded-2xl p-4"><div className="text-xs text-emerald-700">Recebida</div><div className="text-xl font-light text-emerald-700 mt-1">{formatBRL(metrics.rtRec)}</div></div>
+                    <div className="bg-white border border-amber-200 rounded-2xl p-4"><div className="text-xs text-amber-700">Pendente</div><div className="text-xl font-light text-amber-700 mt-1">{formatBRL(metrics.rtPend)}</div></div>
+                    <div className="bg-white border border-rose-200 rounded-2xl p-4"><div className="text-xs text-rose-700">Em Atraso</div><div className="text-xl font-light text-rose-700 mt-1">{formatBRL(metrics.rtOver)}</div></div>
+                  </div>
+
+                  <div className="bg-white border border-[#E8E3DC] rounded-2xl overflow-x-auto">
+                    <table className="w-full text-sm text-left">
+                      <thead>
+                        <tr className="border-b border-[#E8E3DC] text-xs text-[#6E655E] uppercase">
+                          <th className="p-4">Produto / Projeto</th>
+                          <th className="p-4">Fornecedor</th>
+                          <th className="p-4">Previsto</th>
+                          <th className="p-4">Recebido</th>
+                          <th className="p-4">Pendente</th>
+                          <th className="p-4">Status</th>
+                          <th className="p-4 text-right">Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#F2EEE9]">
+                        {liveRt.map((r) => {
+                          const rec = (r.receipts || []).reduce((s, x) => s + Number(x.amount || 0), 0);
+                          const pend = Math.max(0, Number(r.expectedValue) - rec);
+                          return (
+                            <tr key={r.id}>
+                              <td className="p-4">
+                                <div className="font-medium">{r.itemName}</div>
+                                <div className="text-xs text-[#6E655E]">{projects.find((p) => p.id === r.projectId)?.name || '—'} • Venc.: {formatDate(r.expectedDate)}</div>
+                              </td>
+                              <td className="p-4 text-[#6E655E]">{suppliers.find((s) => s.id === r.supplierId)?.name || '—'}</td>
+                              <td className="p-4">{formatBRL(r.expectedValue)}</td>
+                              <td className="p-4 text-emerald-700">{formatBRL(rec)}</td>
+                              <td className="p-4 text-amber-700">{formatBRL(pend)}</td>
+                              <td className="p-4"><span className={`text-xs px-2.5 py-1 rounded-full border ${badge(r.status)}`}>{r.status}</span></td>
+                              <td className="p-4 text-right space-x-1.5 whitespace-nowrap">
+                                <button onClick={() => setReceiptModal(r)} className="text-xs px-2.5 py-1 rounded-lg bg-[#FBF2EF] text-[#C84B28]">+ Rec.</button>
+                                <button onClick={() => setRtModal(r)} className="text-xs px-2.5 py-1 rounded-lg border border-[#E8E3DC]">Editar</button>
+                                <button
+                                  onClick={() => {
+                                    if (confirm('Mover esta RT para a lixeira?')) {
+                                      setRtRecords((prev) => prev.map((x) => x.id === r.id ? { ...x, deleted: true } : x));
+                                      logAction('Exclusão de RT', r.itemName);
+                                      notify('RT enviada para a lixeira.');
+                                    }
+                                  }}
+                                  className="text-xs px-2 py-1 rounded-lg border border-rose-200 text-rose-600"
+                                >
+                                  ✕
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'suppliers' && (
+                <div className="space-y-4">
+                  <div className="flex justify-end"><button onClick={() => setSupplierModal({})} className="px-4 py-2 rounded-xl bg-[#C84B28] text-white text-xs font-medium">+ Novo Fornecedor</button></div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {liveSuppliers.map((s) => (
+                      <div key={s.id} className="bg-white border border-[#E8E3DC] rounded-2xl p-5 flex justify-between items-start gap-3">
+                        <div>
+                          <div className="text-sm font-medium">{s.name}</div>
+                          <div className="text-xs text-[#6E655E] mt-0.5">{s.contact} • {s.phone}</div>
+                          <div className="text-xs text-[#6E655E]">{s.email}</div>
+                        </div>
+                        <div className="flex gap-1.5">
+                          <button onClick={() => setSupplierModal(s)} className="text-xs px-2.5 py-1 rounded-lg border border-[#E8E3DC]">Editar</button>
+                          <button onClick={() => { setSuppliers((prev) => prev.map((x) => x.id === s.id ? { ...x, deleted: true } : x)); logAction('Exclusão de Fornecedor', s.name); notify('Fornecedor na lixeira.'); }} className="text-xs px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600">Excluir</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'trash' && (
+                <div className="bg-white border border-[#E8E3DC] rounded-2xl p-6 space-y-4">
+                  <h3 className="text-sm font-medium">Lixeira Integrada</h3>
+                  {[
+                    ['Projetos', projects, setProjects],
+                    ['Clientes', clients, setClients],
+                    ['Produtos', library, setLibrary],
+                    ['Fornecedores', suppliers, setSuppliers],
+                    ['Itens de Projeto', projectItems, setProjectItems],
+                    ['RT', rtRecords, setRtRecords],
+                  ].map(([lbl, list, setter]) => {
+                    const del = list.filter((x) => x.deleted);
+                    if (del.length === 0) return null;
+                    return (
+                      <div key={lbl} className="space-y-2">
+                        <div className="text-xs uppercase tracking-wider text-[#C84B28]">{lbl}</div>
+                        {del.map((item) => (
+                          <div key={item.id} className="p-3 border border-[#E8E3DC] rounded-xl flex justify-between items-center text-sm">
+                            <span>{item.name || item.itemName}</span>
+                            <div className="flex gap-2">
+                              <button onClick={() => { setter((prev) => prev.map((x) => x.id === item.id ? { ...x, deleted: false } : x)); logAction(`Restauração (${lbl})`, item.name || item.itemName); notify('Restaurado!'); }} className="text-xs px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">Restaurar</button>
+                              <button onClick={() => { if (confirm('Excluir definitivamente?')) { setter((prev) => prev.filter((x) => x.id !== item.id)); notify('Excluído.'); } }} className="text-xs px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200">Excluir</button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })}
+                  {trashCount === 0 && <div className="text-sm text-[#6E655E] py-6">A lixeira está vazia.</div>}
+                </div>
+              )}
+
+              {activeTab === 'settings' && (
+                <div className="space-y-5">
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      { id: 'identity', label: 'Identidade & Logo' },
+                      { id: 'categories', label: 'Categorias & Subtipos' },
+                      { id: 'environments', label: 'Ambientes' },
+                      { id: 'cloud', label: 'Nuvem (Multi-dispositivo)' },
+                      { id: 'audit', label: 'Auditoria' },
+                      { id: 'backup', label: 'Backup JSON' },
+                    ].map((t) => (
+                      <button key={t.id} onClick={() => setSettingsSubTab(t.id)} className={`px-3.5 py-2 rounded-xl text-xs border ${settingsSubTab === t.id ? 'bg-[#C84B28] text-white border-[#C84B28]' : 'bg-white border-[#E8E3DC]'}`}>{t.label}</button>
+                    ))}
+                  </div>
+
+                  {settingsSubTab === 'identity' && (
+                    <div className="bg-white border border-[#E8E3DC] rounded-2xl p-6 space-y-4">
+                      <h3 className="text-sm font-medium">Logotipo Oficial</h3>
+                      <div className="flex items-center gap-4">
+                        <label className="px-4 py-2 rounded-xl bg-[#C84B28] text-white text-xs font-medium cursor-pointer">
+                          Enviar Logo
+                          <input type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
+                        </label>
+                        {settings.brandLogo && <button onClick={() => setSettings({ ...settings, brandLogo: null })} className="px-3 py-2 rounded-xl border border-[#E8E3DC] text-xs">Restaurar Padrão</button>}
+                      </div>
+                      <div className="h-36 rounded-xl bg-[#FAF9F7] border border-[#E8E3DC] flex items-center justify-center">
+                        <StudioMozzaLogo size={56} customLogo={settings.brandLogo} />
+                      </div>
+                    </div>
+                  )}
+
+                  {settingsSubTab === 'categories' && (
+                    <div className="bg-white border border-[#E8E3DC] rounded-2xl p-6 space-y-4">
+                      <button
+                        onClick={() => setCategoryModal({ name: '', areaId: 'arq' })}
+                        className="px-3.5 py-2 rounded-xl bg-[#FBF2EF] text-[#C84B28] text-xs font-medium"
+                      >
+                        + Nova Categoria
+                      </button>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {settings.categories.map((cat) => {
+                          const linkedCount = liveLibrary.filter((p) => p.categoryId === cat.id).length;
+                          const areaLabel = cat.areaId === 'arq' ? 'Projeto Arquitetônico' : 'Projeto de Interiores';
+                          return (
+                            <div key={cat.id} className="p-4 border border-[#E8E3DC] rounded-xl bg-[#FAF9F7] space-y-2.5">
+                              <div className="flex justify-between items-start gap-2">
+                                <div>
+                                  <div className="text-[10px] uppercase tracking-wider text-[#C84B28] font-medium">{areaLabel}</div>
+                                  <strong className="text-sm">{cat.name}</strong>
+                                </div>
+                                <div className="flex gap-2 items-center">
+                                  <button
+                                    onClick={() => setCategoryModal(cat)}
+                                    className="text-[11px] text-[#6E655E] hover:text-[#2D2926]"
+                                  >
+                                    Editar
+                                  </button>
+                                  <button
+                                    onClick={() => {
+                                      if (linkedCount > 0) {
+                                        notify(`Esta categoria possui ${linkedCount} produto(s) vinculado(s).`);
+                                        return;
+                                      }
+                                      setSettings((s) => ({ ...s, categories: s.categories.filter((c) => c.id !== cat.id) }));
+                                      logAction('Exclusão de Categoria', cat.name);
+                                      notify('Categoria excluída.');
+                                    }}
+                                    className="text-[11px] text-rose-600"
+                                  >
+                                    Excluir
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="flex flex-wrap gap-1.5 items-center">
+                                {(cat.subcategories || []).map((sub) => (
+                                  <span key={sub} className="text-[11px] bg-white border border-[#E8E3DC] px-2 py-0.5 rounded-full flex items-center gap-1">
+                                    <span>{sub}</span>
+                                    <button
+                                      onClick={() => {
+                                        const subLinked = liveLibrary.filter((p) => p.categoryId === cat.id && p.subcategory === sub).length;
+                                        if (subLinked > 0) {
+                                          notify(`A subcategoria "${sub}" possui ${subLinked} produto(s) vinculado(s).`);
+                                          return;
+                                        }
+                                        setSettings((s) => ({ ...s, categories: s.categories.map((c) => c.id === cat.id ? { ...c, subcategories: (c.subcategories || []).filter((x) => x !== sub) } : c) }));
+                                        logAction('Exclusão de Subcategoria', `${cat.name} > ${sub}`);
+                                        notify('Subcategoria excluída.');
+                                      }}
+                                      className="text-rose-500 hover:text-rose-700 text-[10px]"
+                                      title="Excluir subcategoria"
+                                    >
+                                      ✕
+                                    </button>
+                                  </span>
+                                ))}
+                                {inlineSubcat.catId === cat.id ? (
+                                  <span className="flex items-center gap-1">
+                                    <input
+                                      value={inlineSubcat.value}
+                                      onChange={(e) => setInlineSubcat({ catId: cat.id, value: e.target.value })}
+                                      placeholder="Novo subtipo"
+                                      className="px-2 py-0.5 text-[11px] rounded-lg border border-[#E8E3DC] bg-white w-28"
+                                    />
+                                    <button
+                                      onClick={() => {
+                                        const clean = (inlineSubcat.value || '').trim();
+                                        if (!clean) return;
+                                        if ((cat.subcategories || []).some((x) => x.toLowerCase() === clean.toLowerCase())) {
+                                          notify('Esta subcategoria já existe.');
+                                          return;
+                                        }
+                                        setSettings((s) => ({ ...s, categories: s.categories.map((c) => c.id === cat.id ? { ...c, subcategories: [...(c.subcategories || []), clean] } : c) }));
+                                        logAction('Nova Subcategoria', `${cat.name} > ${clean}`);
+                                        setInlineSubcat({ catId: null, value: '' });
+                                        notify('Subcategoria adicionada.');
+                                      }}
+                                      className="text-[11px] text-emerald-700 font-medium px-1"
+                                    >
+                                      ✓
+                                    </button>
+                                    <button onClick={() => setInlineSubcat({ catId: null, value: '' })} className="text-[11px] text-[#6E655E]">✕</button>
+                                  </span>
+                                ) : (
+                                  <button
+                                    onClick={() => setInlineSubcat({ catId: cat.id, value: '' })}
+                                    className="text-[11px] text-[#C84B28] font-medium px-2 py-0.5"
+                                  >
+                                    + Nova Subcategoria
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {settingsSubTab === 'environments' && (
+                    <div className="bg-white border border-[#E8E3DC] rounded-2xl p-6 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <input
+                          value={envSearch}
+                          onChange={(e) => setEnvSearch(e.target.value)}
+                          placeholder="Buscar ambiente..."
+                          className="flex-1 min-w-[180px] px-3.5 py-2 rounded-xl border border-[#E8E3DC] bg-[#FAF9F7] text-xs"
+                        />
+                        <button
+                          onClick={() => setInlineNewEnv({ name: '' })}
+                          className="px-3.5 py-2 rounded-xl bg-[#FBF2EF] text-[#C84B28] text-xs font-medium"
+                        >
+                          + Novo Ambiente
+                        </button>
+                      </div>
+                      {inlineNewEnv && (
+                        <div className="p-4 rounded-xl bg-[#FAF9F7] border border-[#E8E3DC] flex flex-wrap gap-2 items-center">
+                          <input
+                            value={inlineNewEnv.name}
+                            onChange={(e) => setInlineNewEnv({ name: e.target.value })}
+                            placeholder="Nome do ambiente"
+                            className="flex-1 min-w-[180px] px-3 py-2 rounded-xl border border-[#E8E3DC] bg-white text-xs"
+                          />
+                          <button
+                            onClick={() => {
+                              const clean = (inlineNewEnv.name || '').trim();
+                              if (!clean) return;
+                              if (settings.environments.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+                                notify('Este ambiente já está cadastrado.');
+                                return;
+                              }
+                              setSettings((s) => ({ ...s, environments: [...s.environments, clean] }));
+                              setInlineNewEnv(null);
+                              logAction('Novo Ambiente', clean);
+                              notify('Ambiente adicionado.');
+                            }}
+                            className="px-3.5 py-2 rounded-xl bg-[#C84B28] text-white text-xs font-medium"
+                          >
+                            Salvar
+                          </button>
+                          <button
+                            onClick={() => setInlineNewEnv(null)}
+                            className="px-3 py-2 rounded-xl border border-[#E8E3DC] bg-white text-xs"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      )}
+                      <div className="flex flex-wrap gap-2">
+                        {settings.environments
+                          .filter((env) => !envSearch.trim() || env.toLowerCase().includes(envSearch.toLowerCase()))
+                          .map((env) => {
+                            const usedCount = liveItems.filter((i) => i.environment === env).length;
+                            return (
+                              <div key={env} className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FAF9F7] border border-[#E8E3DC] text-xs">
+                                <span>{env}</span>
+                                {usedCount > 0 && <span className="text-[10px] text-[#C84B28]">({usedCount})</span>}
+                                <button
+                                  onClick={() => {
+                                    const nextName = prompt('Renomear ambiente:', env);
+                                    const clean = (nextName || '').trim();
+                                    if (!clean || clean === env) return;
+                                    setSettings((s) => ({
+                                      ...s,
+                                      environments: s.environments.map((x) => (x === env ? clean : x)),
+                                    }));
+                                    setProjects((prev) =>
+                                      prev.map((p) => ({
+                                        ...p,
+                                        environments: (p.environments || []).map((x) => (x === env ? clean : x)),
+                                      }))
+                                    );
+                                    setProjectItems((prev) =>
+                                      prev.map((i) => (i.environment === env ? { ...i, environment: clean } : i))
+                                    );
+                                    logAction('Renomear Ambiente', `${env} → ${clean}`);
+                                    notify('Ambiente renomeado.');
+                                  }}
+                                  className="text-[#6E655E] hover:text-[#2D2926]"
+                                  title="Renomear"
+                                >
+                                  ✎
+                                </button>
+                                <button
+                                  onClick={() => {
+                                    if (usedCount > 0) {
+                                      notify(`O ambiente "${env}" possui ${usedCount} item(ns) vinculado(s).`);
+                                      return;
+                                    }
+                                    setSettings((s) => ({ ...s, environments: s.environments.filter((x) => x !== env) }));
+                                    logAction('Exclusão de Ambiente', env);
+                                    notify('Ambiente excluído.');
+                                  }}
+                                  className="text-rose-500 hover:text-rose-700"
+                                  title="Excluir"
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  )}
+
+                  {settingsSubTab === 'cloud' && (
+                    <div className="bg-white border border-[#E8E3DC] rounded-2xl p-6 space-y-4">
+                      <div className="flex items-center justify-between flex-wrap gap-2">
+                        <div>
+                          <h3 className="text-sm font-medium">Sincronização em Nuvem (Vários Dispositivos)</h3>
+                          <p className="text-xs text-[#6E655E] mt-0.5">
+                            Cole aqui a configuração do seu projeto em nuvem (JSON) para sincronizar projetos, biblioteca, RT e templates em tempo real.
+                          </p>
+                        </div>
+                        <span className={`text-xs px-2.5 py-1 rounded-full border ${
+                          cloudStatus === 'synced' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
+                          (cloudStatus === 'connecting' || cloudStatus === 'syncing') ? 'bg-amber-50 text-amber-700 border-amber-200' :
+                          cloudStatus === 'error' ? 'bg-rose-50 text-rose-700 border-rose-200' :
+                          'bg-[#FAF9F7] text-[#6E655E] border-[#E8E3DC]'
+                        }`} title={cloudMessage}>
+                          {cloudStatus === 'synced' ? 'CONECTADO E SINCRONIZADO' : cloudStatus === 'syncing' ? 'SINCRONIZANDO' : cloudStatus === 'connecting' ? 'CONECTANDO' : cloudStatus === 'error' ? 'ERRO DE CONEXÃO' : 'MODO LOCAL'}
+                        </span>
+                      </div>
+
+                      <textarea
+                        rows="7"
+                        value={cloudDraft}
+                        onChange={(e) => setCloudDraft(e.target.value)}
+                        placeholder='{"apiKey":"...","authDomain":"...","projectId":"...","storageBucket":"...","messagingSenderId":"...","appId":"..."}'
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#E8E3DC] bg-[#FAF9F7] font-mono text-xs outline-none focus:border-[#C84B28]"
+                      />
+
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          onClick={() => {
+                            try {
+                              const parsed = JSON.parse(cloudDraft);
+                              if (!parsed?.apiKey || !parsed?.projectId) {
+                                notify('Informe ao menos apiKey e projectId.');
+                                return;
+                              }
+                              localStorage.setItem('mm_cloud_config', JSON.stringify(parsed));
+                              setCloudConfig(parsed);
+                              notify('Configuração de nuvem salva. Conectando...');
+                            } catch {
+                              notify('JSON de configuração inválido.');
+                            }
+                          }}
+                          className="px-4 py-2 rounded-xl bg-[#C84B28] text-white text-xs font-medium hover:bg-[#A83B1D]"
+                        >
+                          Salvar e Conectar Nuvem
+                        </button>
+                        <button
+                          onClick={() => {
+                            localStorage.removeItem('mm_cloud_config');
+                            const empty = { apiKey: '', authDomain: '', projectId: '', storageBucket: '', messagingSenderId: '', appId: '' };
+                            setCloudConfig(empty);
+                            setCloudDraft(JSON.stringify(empty, null, 2));
+                            notify('Sincronização em nuvem desconectada.');
+                          }}
+                          className="px-4 py-2 rounded-xl border border-[#E8E3DC] bg-white text-xs"
+                        >
+                          Usar Apenas Local
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {settingsSubTab === 'audit' && (
+                    <div className="bg-white border border-[#E8E3DC] rounded-2xl p-6 space-y-3 text-xs">
+                      <h3 className="text-sm font-medium">Histórico de Auditoria</h3>
+                      {auditLog.length === 0 && <div className="text-[#6E655E] py-4">Nenhuma ação registrada ainda.</div>}
+                      <div className="divide-y divide-[#F2EEE9] max-h-80 overflow-y-auto">
+                        {auditLog.map((a) => (
+                          <div key={a.id} className="py-2.5 flex justify-between items-center gap-3">
+                            <span><strong>{a.action}</strong> — {a.target}</span>
+                            <span className="text-[#6E655E] shrink-0">{a.user} • {a.at}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {settingsSubTab === 'backup' && (
+                    <div className="bg-white border border-[#E8E3DC] rounded-2xl p-6 space-y-4">
+                      <h3 className="text-sm font-medium">Backup & Restauração (JSON)</h3>
+                      <p className="text-xs text-[#6E655E]">Baixe uma cópia de segurança ou restaure um arquivo JSON exportado anteriormente.</p>
+                      <div className="flex flex-wrap gap-3">
+                        <button
+                          onClick={() => {
+                            const data = { settings, clients, projects, suppliers, library, projectItems, rtRecords, coverTemplates, auditLog, pdfFields };
+                            const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+                            const a = document.createElement('a');
+                            a.href = URL.createObjectURL(blob);
+                            a.download = `backup-memorial-mozza-${new Date().toISOString().slice(0, 10)}.json`;
+                            a.click();
+                            logAction('Backup Exportado', 'Arquivo JSON');
+                            notify('Backup JSON baixado!');
+                          }}
+                          className="px-4 py-2 rounded-xl bg-[#C84B28] text-white text-xs font-medium"
+                        >
+                          Baixar Backup JSON
+                        </button>
+                        <label className="px-4 py-2 rounded-xl border border-[#E8E3DC] bg-[#FAF9F7] text-xs font-medium cursor-pointer hover:border-[#C84B28]">
+                          Importar / Restaurar Backup JSON
+                          <input
+                            type="file"
+                            accept="application/json"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (!file) return;
+                              const reader = new FileReader();
+                              reader.onload = () => {
+                                try {
+                                  const data = JSON.parse(reader.result);
+                                  if (!data || !data.settings || !Array.isArray(data.projects)) {
+                                    notify('Arquivo JSON inválido ou incompatível.');
+                                    return;
+                                  }
+                                  setSettings(data.settings);
+                                  if (Array.isArray(data.clients)) setClients(data.clients);
+                                  if (Array.isArray(data.projects)) setProjects(data.projects);
+                                  if (Array.isArray(data.suppliers)) setSuppliers(data.suppliers);
+                                  if (Array.isArray(data.library)) setLibrary(data.library);
+                                  if (Array.isArray(data.projectItems)) setProjectItems(data.projectItems);
+                                  if (Array.isArray(data.rtRecords)) setRtRecords(data.rtRecords);
+                                  if (data.coverTemplates) setCoverTemplates(data.coverTemplates);
+                                  if (Array.isArray(data.auditLog)) setAuditLog(data.auditLog);
+                                  if (data.pdfFields) setPdfFields(data.pdfFields);
+                                  notify('Backup restaurado com sucesso!');
+                                } catch {
+                                  notify('Erro ao ler o arquivo JSON.');
+                                }
+                              };
+                              reader.readAsText(file);
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </main>
+          </div>
+
+          {toast && <div className="fixed bottom-6 right-6 z-50 bg-[#2D2926] text-white text-xs px-4 py-3 rounded-xl shadow-lg no-print">{toast}</div>}
+
+          {productModal && (
+            <ProductModal
+              key={productModal.id || 'new-prod'}
+              product={productModal.id ? productModal : null}
+              settings={settings}
+              suppliers={liveSuppliers}
+              onClose={() => setProductModal(null)}
+              onSave={(prod) => {
+                const isEdit = Boolean(prod.id);
+                const final = { ...prod, id: isEdit ? prod.id : uid('lib') };
+                setLibrary((prev) => isEdit ? prev.map((x) => x.id === final.id ? final : x) : [final, ...prev]);
+                logAction(isEdit ? 'Edição de Produto' : 'Novo Produto', final.name);
+                setProductModal(null);
+                notify('Produto salvo!');
+              }}
+            />
+          )}
+
+          {categoryModal && (
+            <SimpleFormModal
+              key={categoryModal.id || 'new-cat'}
+              title={categoryModal.id ? 'Editar Categoria' : 'Nova Categoria'}
+              initial={categoryModal}
+              fields={[
+                { key: 'name', label: 'Nome da Categoria', required: true },
+                { key: 'areaId', label: 'Área de Vinculação', type: 'select', options: [{ value: 'arq', label: 'Projeto Arquitetônico' }, { value: 'int', label: 'Projeto de Interiores' }] },
+              ]}
+              onClose={() => setCategoryModal(null)}
+              onSave={(vals) => {
+                const clean = (vals.name || '').trim();
+                const areaId = vals.areaId || 'arq';
+                if (!clean) return;
+                const dup = settings.categories.some((c) => c.id !== categoryModal.id && c.areaId === areaId && c.name.toLowerCase() === clean.toLowerCase());
+                if (dup) { notify('Já existe uma categoria com este nome nesta área.'); return; }
+                const isEdit = Boolean(categoryModal.id);
+                if (isEdit) {
+                  setSettings((s) => ({ ...s, categories: s.categories.map((c) => c.id === categoryModal.id ? { ...c, name: clean, areaId } : c) }));
+                  logAction('Edição de Categoria', clean);
+                  notify('Categoria atualizada.');
+                } else {
+                  setSettings((s) => ({ ...s, categories: [...s.categories, { id: uid('c'), areaId, name: clean, subcategories: [] }] }));
+                  logAction('Nova Categoria', clean);
+                  notify('Categoria criada.');
+                }
+                setCategoryModal(null);
+              }}
+            />
+          )}
+
+          {addToProjProd && liveProjects.length > 0 && (
+            <AddToProjectModal
+              product={addToProjProd}
+              defaultProjectId={currentProject?.id || liveProjects[0]?.id}
+              projects={liveProjects}
+              clients={liveClients}
+              settings={settings}
+              onClose={() => setAddToProjProd(null)}
+              onSave={(item) => {
+                setProjectItems((prev) => [{ ...item, id: uid('pi') }, ...prev]);
+                logAction('Item adicionado ao projeto', `${item.name} → ${liveProjects.find((p) => p.id === item.projectId)?.name || ''}`);
+                setAddToProjProd(null);
+                notify('Adicionado ao projeto!');
+              }}
+            />
+          )}
+
+          {editItemModal && (
+            <EditItemModal
+              item={editItemModal}
+              settings={settings}
+              suppliers={liveSuppliers}
+              onClose={() => setEditItemModal(null)}
+              onSave={(updated) => {
+                setProjectItems((prev) => prev.map((x) => x.id === updated.id ? updated : x));
+                logAction('Edição de Item do Projeto', updated.name);
+                setEditItemModal(null);
+                notify('Item atualizado!');
+              }}
+            />
+          )}
+
+          {receiptModal && (
+            <ReceiptModal
+              record={receiptModal}
+              onClose={() => setReceiptModal(null)}
+              onSave={(updated) => {
+                setRtRecords((prev) => prev.map((r) => r.id === updated.id ? updated : r));
+                logAction('Recebimento de RT', updated.itemName);
+                setReceiptModal(null);
+                notify('Recebimento salvo!');
+              }}
+            />
+          )}
+
+          {rtModal && (
+            <RtModal
+              rt={rtModal.id ? rtModal : null}
+              defaultProjectId={rtModal.projectId || currentProject?.id || ''}
+              projects={liveProjects}
+              suppliers={liveSuppliers}
+              onClose={() => setRtModal(null)}
+              onSave={(saved) => {
+                const isEdit = Boolean(saved.id);
+                const final = { ...saved, id: isEdit ? saved.id : uid('rt'), receipts: saved.receipts || [] };
+                setRtRecords((prev) => isEdit ? prev.map((x) => x.id === final.id ? final : x) : [final, ...prev]);
+                logAction(isEdit ? 'Edição de RT' : 'Nova RT', final.itemName);
+                setRtModal(null);
+                notify('RT salva!');
+              }}
+            />
+          )}
+
+          {projectModal && (
+            <SimpleFormModal
+              key={projectModal.id || 'new-proj'}
+              title={projectModal.id ? 'Editar Projeto' : 'Novo Projeto'}
+              initial={projectModal}
+              fields={[
+                { key: 'name', label: 'Nome do Projeto', required: true },
+                { key: 'type', label: 'Tipo', placeholder: 'Ex: Arquitetura e Interiores' },
+                { key: 'address', label: 'Endereço do Projeto', placeholder: 'Ex: Rua das Flores, 123 - Jarinu/SP' },
+                { key: 'clientId', label: 'Cliente Vinculado', type: 'select', options: liveClients.map((c) => ({ value: c.id, label: c.name })) },
+              ]}
+              onClose={() => setProjectModal(null)}
+              onSave={(vals) => {
+                const isEdit = Boolean(projectModal.id);
+                const final = {
+                  ...projectModal,
+                  ...vals,
+                  id: isEdit ? projectModal.id : uid('proj'),
+                  environments: projectModal.environments || ['Sala de estar', 'Cozinha', 'Suíte master', 'Lavabo'],
+                };
+                setProjects((prev) => isEdit ? prev.map((x) => x.id === final.id ? final : x) : [final, ...prev]);
+                if (!isEdit) setSelectedProjectId(final.id);
+                logAction(isEdit ? 'Edição de Projeto' : 'Novo Projeto', final.name);
+                setProjectModal(null);
+                notify('Projeto salvo!');
+              }}
+            />
+          )}
+
+          {clientModal && (
+            <SimpleFormModal
+              title={clientModal.id ? 'Editar Cliente' : 'Novo Cliente'}
+              initial={clientModal}
+              fields={[
+                { key: 'name', label: 'Nome do Cliente', required: true },
+                { key: 'phone', label: 'Telefone' },
+                { key: 'email', label: 'E-mail' },
+              ]}
+              onClose={() => setClientModal(null)}
+              onSave={(vals) => {
+                const isEdit = Boolean(clientModal.id);
+                const final = { ...clientModal, ...vals, id: isEdit ? clientModal.id : uid('cli') };
+                setClients((prev) => isEdit ? prev.map((x) => x.id === final.id ? final : x) : [final, ...prev]);
+                logAction(isEdit ? 'Edição de Cliente' : 'Novo Cliente', final.name);
+                setClientModal(null);
+                notify('Cliente salvo!');
+              }}
+            />
+          )}
+
+          {supplierModal && (
+            <SimpleFormModal
+              title={supplierModal.id ? 'Editar Fornecedor' : 'Novo Fornecedor'}
+              initial={supplierModal}
+              fields={[
+                { key: 'name', label: 'Nome da Loja', required: true },
+                { key: 'contact', label: 'Contato' },
+                { key: 'phone', label: 'Telefone' },
+                { key: 'email', label: 'E-mail' },
+              ]}
+              onClose={() => setSupplierModal(null)}
+              onSave={(vals) => {
+                const isEdit = Boolean(supplierModal.id);
+                const final = { ...supplierModal, ...vals, id: isEdit ? supplierModal.id : uid('sup') };
+                setSuppliers((prev) => isEdit ? prev.map((x) => x.id === final.id ? final : x) : [final, ...prev]);
+                logAction(isEdit ? 'Edição de Fornecedor' : 'Novo Fornecedor', final.name);
+                setSupplierModal(null);
+                notify('Fornecedor salvo!');
+              }}
+            />
+          )}
+        </div>
+      );
+    }
+
+    function ProductModal({ product, settings, suppliers, onClose, onSave }) {
+      const [form, setForm] = useState(product || {
+        name: '', code: '', model: '', collection: '', manufacturer: '', originCountry: '',
+        areaId: 'int', categoryId: settings.categories.find((c) => c.areaId === 'int')?.id || '', subcategory: '',
+        brand: '', dimensions: '', weight: '', thickness: '', material: '', composition: '', finish: '', color: '',
+        voltage: '', power: '', colorTemp: '', luminousFlux: '', ipRating: '', installType: '',
+        warranty: '', leadTime: '', technicalNotes: '',
+        supplierId: '', unit: 'Unidade', unitPrice: '', description: '', imageUrl: '', tags: ['Itens soltos'],
+        customSpecs: [],
+      });
+      const areaCategories = settings.categories.filter((c) => c.areaId === form.areaId);
+      const cat = areaCategories.find((c) => c.id === form.categoryId);
+      const handleImg = (e) => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        const r = new FileReader();
+        r.onload = () => setForm((x) => ({ ...x, imageUrl: r.result }));
+        r.readAsDataURL(f);
+      };
+      const handlePaste = (e) => {
+        const items = e.clipboardData?.items;
+        if (!items) return;
+        for (let i = 0; i < items.length; i++) {
+          if (items[i].type.indexOf('image') !== -1) {
+            const file = items[i].getAsFile();
+            if (file) {
+              const r = new FileReader();
+              r.onload = () => setForm((x) => ({ ...x, imageUrl: r.result }));
+              r.readAsDataURL(file);
+            }
+          }
+        }
+      };
+      const addCustomSpec = () => setForm((x) => ({ ...x, customSpecs: [...(x.customSpecs || []), { name: '', value: '' }] }));
+      const updateCustomSpec = (idx, key, val) => setForm((x) => ({ ...x, customSpecs: (x.customSpecs || []).map((cs, i) => i === idx ? { ...cs, [key]: val } : cs) }));
+      const removeCustomSpec = (idx) => setForm((x) => ({ ...x, customSpecs: (x.customSpecs || []).filter((_, i) => i !== idx) }));
+      return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40" onPaste={handlePaste}>
+          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-[#E8E3DC] flex justify-between"><h3 className="font-medium">{product ? 'Editar Produto' : 'Novo Produto'}</h3><button onClick={onClose}>✕</button></div>
+            <div className="p-5 overflow-y-auto space-y-4 text-sm">
+              <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Nome do produto *" className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <select
+                  value={form.areaId}
+                  onChange={(e) => {
+                    const nextArea = e.target.value;
+                    const firstCat = settings.categories.find((c) => c.areaId === nextArea);
+                    setForm({ ...form, areaId: nextArea, categoryId: firstCat?.id || '', subcategory: firstCat?.subcategories?.[0] || '' });
+                  }}
+                  className="px-3 py-2 rounded-xl border border-[#E8E3DC]"
+                >
+                  <option value="arq">Projeto Arquitetônico</option>
+                  <option value="int">Projeto de Interiores</option>
+                </select>
+                <select
+                  value={form.categoryId}
+                  onChange={(e) => {
+                    const nc = areaCategories.find((c) => c.id === e.target.value);
+                    setForm({ ...form, categoryId: e.target.value, subcategory: nc?.subcategories?.[0] || '' });
+                  }}
+                  className="px-3 py-2 rounded-xl border border-[#E8E3DC]"
+                >
+                  <option value="">Categoria...</option>
+                  {areaCategories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+                <select value={form.subcategory || ''} onChange={(e) => setForm({ ...form, subcategory: e.target.value })} className="px-3 py-2 rounded-xl border border-[#E8E3DC]">
+                  <option value="">Subcategoria...</option>
+                  {(cat?.subcategories || []).map((s) => <option key={s} value={s}>{s}</option>)}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <input value={form.code || ''} onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="Código / Referência" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                <input value={form.brand || ''} onChange={(e) => setForm({ ...form, brand: e.target.value })} placeholder="Marca" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                <input value={form.model || ''} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder="Modelo" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                <input value={form.collection || ''} onChange={(e) => setForm({ ...form, collection: e.target.value })} placeholder="Linha / Coleção" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                <input value={form.manufacturer || ''} onChange={(e) => setForm({ ...form, manufacturer: e.target.value })} placeholder="Fabricante" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                <input value={form.originCountry || ''} onChange={(e) => setForm({ ...form, originCountry: e.target.value })} placeholder="País de origem" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <input value={form.color || ''} onChange={(e) => setForm({ ...form, color: e.target.value })} placeholder="Cor" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                <input type="number" min="0" step="0.01" value={form.unitPrice} onChange={(e) => setForm({ ...form, unitPrice: e.target.value })} placeholder="Valor (R$)" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                <select value={form.unit || 'Unidade'} onChange={(e) => setForm({ ...form, unit: e.target.value })} className="px-3 py-2 rounded-xl border border-[#E8E3DC]">
+                  {(settings.units || ['Unidade', 'm²', 'm']).map((u) => <option key={u} value={u}>{u}</option>)}
+                </select>
+                <input value={form.dimensions || ''} onChange={(e) => setForm({ ...form, dimensions: e.target.value })} placeholder="Dimensões" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                <input value={form.weight || ''} onChange={(e) => setForm({ ...form, weight: e.target.value })} placeholder="Peso" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                <input value={form.thickness || ''} onChange={(e) => setForm({ ...form, thickness: e.target.value })} placeholder="Espessura" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                <input value={form.material || ''} onChange={(e) => setForm({ ...form, material: e.target.value })} placeholder="Material / Tecido" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                <input value={form.composition || ''} onChange={(e) => setForm({ ...form, composition: e.target.value })} placeholder="Composição" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                <input value={form.finish || ''} onChange={(e) => setForm({ ...form, finish: e.target.value })} placeholder="Acabamento" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+              </div>
+              <div className="pt-2 border-t border-[#F2EEE9]">
+                <div className="text-[11px] font-medium text-[#6E655E] mb-2">Características Elétricas e de Iluminação (opcional)</div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  <input value={form.voltage || ''} onChange={(e) => setForm({ ...form, voltage: e.target.value })} placeholder="Voltagem" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                  <input value={form.power || ''} onChange={(e) => setForm({ ...form, power: e.target.value })} placeholder="Potência" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                  <input value={form.colorTemp || ''} onChange={(e) => setForm({ ...form, colorTemp: e.target.value })} placeholder="Temp. de cor" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                  <input value={form.luminousFlux || ''} onChange={(e) => setForm({ ...form, luminousFlux: e.target.value })} placeholder="Fluxo luminoso" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                  <input value={form.ipRating || ''} onChange={(e) => setForm({ ...form, ipRating: e.target.value })} placeholder="Índice IP" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                  <input value={form.installType || ''} onChange={(e) => setForm({ ...form, installType: e.target.value })} placeholder="Tipo de instalação" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input value={form.warranty || ''} onChange={(e) => setForm({ ...form, warranty: e.target.value })} placeholder="Garantia" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                <input value={form.leadTime || ''} onChange={(e) => setForm({ ...form, leadTime: e.target.value })} placeholder="Prazo de entrega" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+              </div>
+              <select value={form.supplierId || ''} onChange={(e) => setForm({ ...form, supplierId: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC]">
+                <option value="">— Sem fornecedor definido —</option>
+                {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+              <textarea value={form.description || ''} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Descrição" rows="2" className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+              <textarea value={form.technicalNotes || ''} onChange={(e) => setForm({ ...form, technicalNotes: e.target.value })} placeholder="Observações técnicas" rows="2" className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+              <div className="pt-2 border-t border-[#F2EEE9] space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-[#6E655E]">Características Técnicas Adicionais</span>
+                  <button type="button" onClick={addCustomSpec} className="text-xs text-[#C84B28] font-medium">+ Adicionar</button>
+                </div>
+                {(form.customSpecs || []).map((cs, idx) => (
+                  <div key={idx} className="flex gap-2 items-center">
+                    <input value={cs.name} onChange={(e) => updateCustomSpec(idx, 'name', e.target.value)} placeholder="Nome (ex: Resistência)" className="flex-1 px-3 py-1.5 rounded-xl border border-[#E8E3DC] text-xs" />
+                    <input value={cs.value} onChange={(e) => updateCustomSpec(idx, 'value', e.target.value)} placeholder="Valor (ex: Alta)" className="flex-1 px-3 py-1.5 rounded-xl border border-[#E8E3DC] text-xs" />
+                    <button type="button" onClick={() => removeCustomSpec(idx)} className="text-rose-500 px-2 text-xs">✕</button>
+                  </div>
+                ))}
+              </div>
+              <div className="p-3 rounded-xl border border-dashed border-[#C84B28]/50 bg-[#FAF9F7] flex flex-wrap items-center gap-3">
+                <label className="px-3 py-2 rounded-xl bg-white border border-[#E8E3DC] text-xs cursor-pointer hover:border-[#C84B28]">Anexar Imagem<input type="file" accept="image/*" onChange={handleImg} className="hidden" /></label>
+                <span className="text-[11px] text-[#6E655E]">ou pressione <strong>Ctrl + V</strong> para colar uma imagem copiada</span>
+                {form.imageUrl && (
+                  <div className="flex items-center gap-2 ml-auto">
+                    <img src={form.imageUrl} alt="" className="w-12 h-12 rounded-lg object-cover border border-[#E8E3DC]" />
+                    <button type="button" onClick={() => setForm({ ...form, imageUrl: '' })} className="text-[11px] text-rose-600">Remover</button>
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="p-4 border-t border-[#E8E3DC] flex justify-end gap-2">
+              <button onClick={onClose} className="px-4 py-2 rounded-xl border border-[#E8E3DC] text-xs">Cancelar</button>
+              <button onClick={() => form.name.trim() && onSave(form)} className="px-4 py-2 rounded-xl bg-[#C84B28] text-white text-xs font-medium">Salvar</button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function AddToProjectModal({ product, defaultProjectId, projects, clients, settings, onClose, onSave }) {
+      const [selectedClientId, setSelectedClientId] = useState(
+        projects.find((p) => p.id === defaultProjectId)?.clientId || ''
+      );
+      const [projectId, setProjectId] = useState(defaultProjectId || projects[0]?.id || '');
+      const [qty, setQty] = useState(1);
+      const [areaId, setAreaId] = useState(product.areaId || 'int');
+      const [price, setPrice] = useState(product.unitPrice || 0);
+
+      const clientProjects = selectedClientId
+        ? projects.filter((p) => p.clientId === selectedClientId)
+        : projects;
+
+      const selectedProject = projects.find((p) => p.id === projectId) || clientProjects[0] || projects[0];
+      const availableEnvs = selectedProject?.environments || settings.environments;
+      const [env, setEnv] = useState(availableEnvs[0] || 'Sala de estar');
+
+      const handleClientChange = (nextClientId) => {
+        setSelectedClientId(nextClientId);
+        const filtered = nextClientId ? projects.filter((p) => p.clientId === nextClientId) : projects;
+        const nextProj = filtered[0];
+        if (nextProj) {
+          setProjectId(nextProj.id);
+          const nextEnvs = nextProj.environments || settings.environments;
+          setEnv(nextEnvs[0] || 'Sala de estar');
+        }
+      };
+
+      const handleProjectChange = (nextProjId) => {
+        setProjectId(nextProjId);
+        const nextProj = projects.find((p) => p.id === nextProjId);
+        if (nextProj) {
+          const nextEnvs = nextProj.environments || settings.environments;
+          setEnv(nextEnvs[0] || 'Sala de estar');
+        }
+      };
+
+      return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 text-sm">
+            <div className="flex items-center justify-between">
+              <h3 className="font-medium">Adicionar ao Projeto</h3>
+              <button onClick={onClose} className="text-[#6E655E] hover:text-[#2D2926]">✕</button>
+            </div>
+            <div className="text-xs text-[#6E655E] font-medium">{product.name}</div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs text-[#6E655E] mb-1">Filtrar por Cliente</label>
+                <select
+                  value={selectedClientId}
+                  onChange={(e) => handleClientChange(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC] bg-white"
+                >
+                  <option value="">Todos os clientes</option>
+                  {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs text-[#6E655E] mb-1">Projeto de Destino *</label>
+                <select
+                  value={projectId}
+                  onChange={(e) => handleProjectChange(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC] bg-white"
+                >
+                  {clientProjects.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div><label className="block text-xs text-[#6E655E] mb-1">Quantidade</label><input type="number" min="0.01" step="0.01" value={qty} onChange={(e) => setQty(Number(e.target.value))} className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC]" /></div>
+              <div><label className="block text-xs text-[#6E655E] mb-1">Valor Unit. (R$)</label><input type="number" value={price} onChange={(e) => setPrice(Number(e.target.value))} className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC]" /></div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-[#6E655E] mb-1">Ambiente</label>
+                <select value={env} onChange={(e) => setEnv(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC]">
+                  {availableEnvs.map((e) => <option key={e} value={e}>{e}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs text-[#6E655E] mb-1">Modalidade</label>
+                <select value={areaId} onChange={(e) => setAreaId(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC]">
+                  <option value="arq">Arquitetônico</option>
+                  <option value="int">Interiores</option>
+                </select>
+              </div>
+            </div>
+            <div className="text-xs text-right">Total: <strong className="text-[#C84B28]">{formatBRL(qty * price)}</strong></div>
+            <div className="flex justify-end gap-2">
+              <button onClick={onClose} className="px-4 py-2 rounded-xl border border-[#E8E3DC] text-xs">Cancelar</button>
+              <button
+                onClick={() => {
+                  if (!selectedProject) return;
+                  onSave({ ...product, libraryProductId: product.id, projectId: selectedProject.id, environment: env, areaId, quantity: qty, quotedPrice: price, specStatus: 'Especificado', purchaseStatus: 'Pendente' });
+                }}
+                className="px-4 py-2 rounded-xl bg-[#C84B28] text-white text-xs font-medium"
+              >
+                Adicionar
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function EditItemModal({ item, settings, suppliers, onClose, onSave }) {
+      const [form, setForm] = useState({
+        ...item,
+        name: item.name || '',
+        environment: item.environment || settings.environments[0] || 'Sala de estar',
+        areaId: item.areaId || 'int',
+        quantity: item.quantity ?? 1,
+        unit: item.unit || 'Unidade',
+        quotedPrice: item.quotedPrice ?? 0,
+        supplierId: item.supplierId || '',
+        brand: item.brand || '',
+        dimensions: item.dimensions || '',
+        material: item.material || '',
+        color: item.color || '',
+        description: item.description || '',
+        specStatus: item.specStatus || 'Especificado',
+        purchaseStatus: item.purchaseStatus || 'Pendente',
+      });
+      return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
+          <div className="bg-white rounded-2xl max-w-xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-[#E8E3DC] flex justify-between items-center">
+              <h3 className="font-medium text-sm">Editar Item do Projeto</h3>
+              <button onClick={onClose} className="text-[#6E655E] hover:text-[#2D2926]">✕</button>
+            </div>
+            <div className="p-5 overflow-y-auto space-y-3 text-sm">
+              <div>
+                <label className="block text-xs text-[#6E655E] mb-1">Nome do Item *</label>
+                <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs text-[#6E655E] mb-1">Ambiente</label>
+                  <select value={form.environment} onChange={(e) => setForm({ ...form, environment: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC] bg-white">
+                    {settings.environments.map((env) => <option key={env} value={env}>{env}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-[#6E655E] mb-1">Modalidade</label>
+                  <select value={form.areaId} onChange={(e) => setForm({ ...form, areaId: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC] bg-white">
+                    <option value="arq">Projeto Arquitetônico</option>
+                    <option value="int">Projeto de Interiores</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-xs text-[#6E655E] mb-1">Quantidade</label>
+                  <input type="number" min="0.01" step="0.01" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: Number(e.target.value) })} className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                </div>
+                <div>
+                  <label className="block text-xs text-[#6E655E] mb-1">Unidade</label>
+                  <select value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC] bg-white">
+                    {(settings.units || ['Unidade', 'm²', 'm']).map((u) => <option key={u} value={u}>{u}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-[#6E655E] mb-1">Valor Unit. (R$)</label>
+                  <input type="number" min="0" step="0.01" value={form.quotedPrice} onChange={(e) => setForm({ ...form, quotedPrice: Number(e.target.value) })} className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs text-[#6E655E] mb-1">Fornecedor</label>
+                  <select value={form.supplierId} onChange={(e) => setForm({ ...form, supplierId: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC] bg-white">
+                    <option value="">— Sem fornecedor —</option>
+                    {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-[#6E655E] mb-1">Marca</label>
+                  <input value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <input value={form.dimensions} onChange={(e) => setForm({ ...form, dimensions: e.target.value })} placeholder="Dimensões" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                <input value={form.material} onChange={(e) => setForm({ ...form, material: e.target.value })} placeholder="Material" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                <input value={form.color} onChange={(e) => setForm({ ...form, color: e.target.value })} placeholder="Cor" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs text-[#6E655E] mb-1">Status Especificação</label>
+                  <select value={form.specStatus} onChange={(e) => setForm({ ...form, specStatus: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC] bg-white">
+                    {(settings.specStatuses || ['Especificado', 'Aguardando aprovação', 'Aprovado']).map((s) => <option key={s} value={s}>{s}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-[#6E655E] mb-1">Status Compra</label>
+                  <select value={form.purchaseStatus} onChange={(e) => setForm({ ...form, purchaseStatus: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC] bg-white">
+                    {(settings.purchaseStatuses || ['Pendente', 'Em cotação', 'Comprado', 'Entregue']).map((s) => <option key={s} value={s}>{s}</option>)}
+                  </select>
+                </div>
+              </div>
+              <textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Descrição / Observações do item neste projeto" rows="2" className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+            </div>
+            <div className="p-4 border-t border-[#E8E3DC] flex justify-end gap-2">
+              <button onClick={onClose} className="px-4 py-2 rounded-xl border border-[#E8E3DC] text-xs">Cancelar</button>
+              <button onClick={() => form.name.trim() && onSave(form)} className="px-4 py-2 rounded-xl bg-[#C84B28] text-white text-xs font-medium">Salvar Alterações</button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function ReceiptModal({ record, onClose, onSave }) {
+      const [amount, setAmount] = useState('');
+      const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+      const [method, setMethod] = useState('PIX');
+      const [notes, setNotes] = useState('');
+      const received = (record.receipts || []).reduce((s, r) => s + Number(r.amount || 0), 0);
+      const pending = Math.max(0, Number(record.expectedValue || 0) - received);
+      return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 text-sm">
+            <div className="flex justify-between items-center">
+              <h3 className="font-medium">Registrar Recebimento (RT)</h3>
+              <button onClick={onClose} className="text-[#6E655E]">✕</button>
+            </div>
+            <div className="text-xs text-[#6E655E]">
+              <strong className="text-[#2D2926]">{record.itemName}</strong><br />
+              Previsto: {formatBRL(record.expectedValue)} • Pendente: <strong className="text-amber-700">{formatBRL(pending)}</strong>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <input type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Valor (R$)" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+              <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+            </div>
+            <select value={method} onChange={(e) => setMethod(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC] bg-white">
+              <option value="PIX">PIX</option>
+              <option value="Transferência">Transferência</option>
+              <option value="Boleto">Boleto</option>
+              <option value="Dinheiro">Dinheiro</option>
+            </select>
+            <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Observações (opcional)" className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+            <div className="flex justify-end gap-2">
+              <button onClick={onClose} className="px-4 py-2 rounded-xl border border-[#E8E3DC] text-xs">Cancelar</button>
+              <button
+                onClick={() => {
+                  const val = Number(amount);
+                  if (!val || val <= 0) return;
+                  const nextReceipts = [...(record.receipts || []), { id: uid('rec'), amount: val, date, method, notes }];
+                  onSave({ ...record, receipts: nextReceipts });
+                }}
+                className="px-4 py-2 rounded-xl bg-[#C84B28] text-white text-xs font-medium"
+              >
+                Salvar Recebimento
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function RtModal({ rt, defaultProjectId, projects, suppliers, onClose, onSave }) {
+      const [form, setForm] = useState(rt || { itemName: '', projectId: defaultProjectId, supplierId: suppliers[0]?.id || '', mode: 'percent', baseValue: 0, percent: 10, fixedValue: 0, expectedDate: '' });
+      const expectedValue = form.mode === 'percent' ? ((Number(form.baseValue) || 0) * (Number(form.percent) || 0)) / 100 : Number(form.fixedValue) || 0;
+      return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-3 text-sm">
+            <h3 className="font-medium">{rt ? 'Editar RT' : 'Nova Reserva Técnica'}</h3>
+            <input value={form.itemName} onChange={(e) => setForm({ ...form, itemName: e.target.value })} placeholder="Produto ou serviço" className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+            <div className="grid grid-cols-2 gap-2">
+              <select value={form.projectId} onChange={(e) => setForm({ ...form, projectId: e.target.value })} className="px-3 py-2 rounded-xl border border-[#E8E3DC]">{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+              <select value={form.supplierId} onChange={(e) => setForm({ ...form, supplierId: e.target.value })} className="px-3 py-2 rounded-xl border border-[#E8E3DC]">{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+            </div>
+            <div className="flex gap-2">
+              <button onClick={() => setForm({ ...form, mode: 'percent' })} className={`flex-1 py-1.5 rounded-lg text-xs border ${form.mode === 'percent' ? 'bg-[#FBF2EF] border-[#C84B28] text-[#C84B28]' : 'border-[#E8E3DC]'}`}>Percentual (%)</button>
+              <button onClick={() => setForm({ ...form, mode: 'fixed' })} className={`flex-1 py-1.5 rounded-lg text-xs border ${form.mode === 'fixed' ? 'bg-[#FBF2EF] border-[#C84B28] text-[#C84B28]' : 'border-[#E8E3DC]'}`}>Valor Fixo</button>
+            </div>
+            {form.mode === 'percent' ? (
+              <div className="grid grid-cols-2 gap-2">
+                <input type="number" value={form.baseValue} onChange={(e) => setForm({ ...form, baseValue: e.target.value })} placeholder="Valor base" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+                <input type="number" value={form.percent} onChange={(e) => setForm({ ...form, percent: e.target.value })} placeholder="% RT" className="px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+              </div>
+            ) : (
+              <input type="number" value={form.fixedValue} onChange={(e) => setForm({ ...form, fixedValue: e.target.value })} placeholder="Valor fixo (R$)" className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+            )}
+            <div className="text-xs text-[#6E655E]">RT Prevista: <strong className="text-[#C84B28]">{formatBRL(expectedValue)}</strong></div>
+            <input type="date" value={form.expectedDate || ''} onChange={(e) => setForm({ ...form, expectedDate: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+            <div className="flex justify-end gap-2">
+              <button onClick={onClose} className="px-4 py-2 rounded-xl border border-[#E8E3DC] text-xs">Cancelar</button>
+              <button onClick={() => form.itemName.trim() && onSave({ ...form, expectedValue })} className="px-4 py-2 rounded-xl bg-[#C84B28] text-white text-xs font-medium">Salvar</button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function SimpleFormModal({ title, initial, fields, onClose, onSave }) {
+      const [vals, setVals] = useState(initial || {});
+      return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-3 text-sm">
+            <h3 className="font-medium">{title}</h3>
+            {fields.map((f) => f.type === 'select' ? (
+              <select key={f.key} value={vals[f.key] || ''} onChange={(e) => setVals({ ...vals, [f.key]: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC]">
+                <option value="">Selecione {f.label}...</option>
+                {(f.options || []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+            ) : (
+              <input key={f.key} value={vals[f.key] || ''} onChange={(e) => setVals({ ...vals, [f.key]: e.target.value })} placeholder={f.placeholder || f.label} className="w-full px-3 py-2 rounded-xl border border-[#E8E3DC]" />
+            ))}
+            <div className="flex justify-end gap-2">
+              <button onClick={onClose} className="px-4 py-2 rounded-xl border border-[#E8E3DC] text-xs">Cancelar</button>
+              <button onClick={() => { if (fields[0]?.required && !vals[fields[0].key]?.trim()) return; onSave(vals); }} className="px-4 py-2 rounded-xl bg-[#C84B28] text-white text-xs font-medium">Salvar</button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
